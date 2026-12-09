@@ -1,0 +1,41 @@
+Microsoft PowerToys Peek
+
+PeekImagePreviewer.cs adapts the raster-image loading path from ImagePreviewer
+and the preview-size fitting algorithm from SizeExtensions.
+
+https://github.com/microsoft/PowerToys/blob/a1aa4351325264ae228d893a396611b3e37dc013/src/modules/peek/Peek.FilePreviewer/Previewers/MediaPreviewer/ImagePreviewer.cs
+https://github.com/microsoft/PowerToys/blob/a1aa4351325264ae228d893a396611b3e37dc013/src/modules/peek/Peek.UI/Extensions/SizeExtensions.cs
+
+The MIT License
+
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+7-Zip 26.06 (x64)
+
+A separately distributed portable package includes the original 7z.exe and
+7z.dll as command-line components for reading archive listings. 7-Zip is licensed
+primarily under the GNU Lesser General Public License, version 2.1 or later.
+The original License.txt also identifies code under the BSD licenses and the
+unRAR restriction. The package includes that notice, the full LGPL text, and
+the corresponding upstream source archive in tools/7-Zip.
+
+Project and source downloads: https://www.7-zip.org/
+Exact source archive: https://github.com/ip7z/7zip/releases/download/26.06/7z2606-src.7z
