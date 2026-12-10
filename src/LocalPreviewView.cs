@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -29,6 +30,7 @@ namespace TrackpadForceClick
         private string pageTitle;
         private bool waitingForPage;
         private PowerPointPage previewSlide;
+        private WordPage previewWord;
 
         internal Grid Root { get; private set; }
 
@@ -90,6 +92,7 @@ namespace TrackpadForceClick
                 DisplayFooter(content.Summary);
             if (!usesPages || content.Kind != displayedKind) ResetPagedView();
             if (content.PowerPoint == PowerPointPreviewState.None) previewSlide = null;
+            if (content.Word == WordPreviewState.None) previewWord = null;
             displayedKind = content.Kind;
             switch (content.Kind)
             {
@@ -98,17 +101,29 @@ namespace TrackpadForceClick
                 case LocalPreviewKind.Archive: body.Child = ShowArchive(content.Entries); break;
                 case LocalPreviewKind.Pdf:
                 case LocalPreviewKind.Visio: ShowPage(content, pageFrame); break;
+                case LocalPreviewKind.RichDocument:
+                    body.Child = content.PageImage == null ? ShowOffice(content) : ShowDocumentPage(content);
+                    break;
                 case LocalPreviewKind.Office:
-                    if (content.PowerPoint == PowerPointPreviewState.None) body.Child = ShowOffice(content);
-                    else
+                    if (content.PowerPoint != PowerPointPreviewState.None)
                     {
                         if (previewSlide == null) previewSlide = new PowerPointPage();
                         previewSlide.Display(content);
                         body.Child = previewSlide.Root;
                     }
+                    else if (content.Word != WordPreviewState.None && content.PageImage != null)
+                        body.Child = ShowDocumentPage(content);
+                    else body.Child = ShowOffice(content);
                     break;
                 default: body.Child = Message("无法显示预览"); break;
             }
+        }
+
+        private FrameworkElement ShowDocumentPage(LocalPreviewContent content)
+        {
+            if (previewWord == null) previewWord = new WordPage(content.Kind == LocalPreviewKind.RichDocument);
+            previewWord.Display(content);
+            return previewWord.Root;
         }
 
         internal void ShowError(string message)
@@ -129,6 +144,7 @@ namespace TrackpadForceClick
         {
             ResetPagedView();
             previewSlide = null;
+            previewWord = null;
             body.Child = null;
             SetPeekAction(null);
             DisplayFooter(null);
@@ -371,6 +387,7 @@ namespace TrackpadForceClick
 
         private static FrameworkElement ShowOffice(LocalPreviewContent content)
         {
+            if (content.Excel != null) return ExcelSheetView.Show(content.Excel);
             if (content.Table != null && content.Table.Length != 0)
             {
                 var table = new DataGrid {
@@ -405,6 +422,54 @@ namespace TrackpadForceClick
             Grid.SetRow(text, 1);
             both.Children.Add(text);
             return both;
+        }
+
+        private sealed class WordPage
+        {
+            private readonly Image page = new Image { Name = "WordPreviewPage", Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12) };
+            private readonly MenuItem copy = new MenuItem { Header = "复制正文节选" };
+            private string text;
+            internal readonly ScrollViewer Root = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = true,
+                Background = SystemColors.ControlBrush };
+
+            internal WordPage(bool richDocument)
+            {
+                if (richDocument) page.Name = "RichDocumentPreviewPage";
+                Root.Content = page;
+                AutomationProperties.SetName(page, richDocument ? "格式化文档预览" : "Word 首页排版预览");
+                Root.SizeChanged += delegate { ResizePage(); };
+                Root.ScrollChanged += delegate { ResizePage(); };
+                copy.Click += delegate { CopyText(); };
+                var contextMenu = new ContextMenu();
+                contextMenu.Items.Add(copy);
+                Root.ContextMenu = contextMenu;
+                Root.CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, delegate { CopyText(); },
+                    (_, e) => e.CanExecute = !string.IsNullOrEmpty(text)));
+            }
+
+            internal void Display(LocalPreviewContent content)
+            {
+                page.Source = content.PageImage;
+                page.Tag = content.Word;
+                text = content.Text;
+                copy.IsEnabled = !string.IsNullOrEmpty(text);
+                ResizePage();
+            }
+
+            private void ResizePage()
+            {
+                double viewport = Root.ViewportWidth > 0 ? Root.ViewportWidth : Root.ActualWidth;
+                if (viewport > 24) page.Width = Math.Min(960, viewport - 24);
+            }
+
+            private void CopyText()
+            {
+                if (string.IsNullOrEmpty(text)) return;
+                try { Clipboard.SetText(text); }
+                catch (System.Runtime.InteropServices.ExternalException) { }
+            }
         }
 
         private sealed class PowerPointPage

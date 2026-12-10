@@ -457,13 +457,13 @@ namespace TrackpadForceClick
                             else if (kind == LocalPreviewKind.Pdf) content = LocalPreviewPdf.Read(file, page, limit, token);
                             else if (kind == LocalPreviewKind.Visio) content = LocalPreviewVisio.Read(file, page, limit, token);
                             else if (kind == LocalPreviewKind.ShellItem) content = LocalPreviewRecycleBin.ReadShellItem(item, token);
-                            else if (kind == LocalPreviewKind.Office && LocalPreviewOffice.IsPowerPoint(Path.GetExtension(file)))
+                            else if (kind == LocalPreviewKind.Office)
                                 content = LocalPreviewContent.ReadOffice(file, token, limit, delegate(LocalPreviewContent initial) {
                                     selectionUi.Post(delegate {
                                         if (contentRead == read && !closed && imagePreview != null) imagePreview.SetContent(initial);
                                     }, null);
                                 });
-                            else content = LocalPreviewContent.Read(file, kind, token);
+                            else content = LocalPreviewContent.Read(file, kind, token, limit);
                         }
                         catch (OperationCanceledException) { throw; }
                         catch (Exception ex)

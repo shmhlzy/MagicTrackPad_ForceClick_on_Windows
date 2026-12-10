@@ -369,6 +369,8 @@ namespace TrackpadForceClick
                 checks += PreviewLimitChecks.Run();
                 checks += LocalPreviewChecks.Run();
                 checks += LocalPreviewChecks.RunLargeOffice();
+                checks += LocalPreviewChecks.RunFormattedOffice();
+                checks += AddedPreviewChecks.Run();
                 checks += LocalPreviewChecks.RunCloudMetadata();
                 checks += PreviewDpiChecks.Run();
                 checks += LocalPreviewChecks.RunIssues();
@@ -431,6 +433,8 @@ namespace TrackpadForceClick
                         PeekImageChecks.Smoke();
                     else if (args.Length == 1 && args[0] == "--local-preview-smoke")
                         LocalPreviewChecks.Smoke();
+                    else if (args.Length == 1 && args[0] == "--office-preview-smoke")
+                        LocalPreviewChecks.FormattedOfficeWindowSmoke();
                     else if (args.Length == 1 && args[0] == "--preview-replacement-smoke")
                         LocalPreviewChecks.ReplacementSmoke();
                     else if (args.Length == 1 && args[0] == "--preview-covered-explorer")
@@ -457,7 +461,7 @@ namespace TrackpadForceClick
                         KeepPreviewChecks.PrivateSmoke(args.Length == 2 ? args[1] : Preview.PeekPath());
                     else if (args.Length == 2 && args[0] == "--keep-resident-smoke" && int.TryParse(args[1], out runner))
                         WarmChecks.RunKeepResident(runner);
-                    else throw new ArgumentException("Expected --peek-smoke [exe], --peek-image-smoke, --local-preview-smoke, --preview-replacement-smoke, --cloud-preview-smoke <directory>, --preview-focus-smoke, --preview-dpi-smoke, --capture-preview-issues <directory>, --capture-word-thumbnail <directory>, --capture-visio-preview <directory> [file], --peek-transition-smoke, --keyboard-bench / --warm-bench / --folder-smoke <runner pid>, --layout, or --release-probe.");
+                    else throw new ArgumentException("Expected --peek-smoke [exe], --peek-image-smoke, --local-preview-smoke, --office-preview-smoke, --preview-replacement-smoke, --cloud-preview-smoke <directory>, --preview-focus-smoke, --preview-dpi-smoke, --capture-preview-issues <directory>, --capture-word-thumbnail <directory>, --capture-visio-preview <directory> [file], --peek-transition-smoke, --keyboard-bench / --warm-bench / --folder-smoke <runner pid>, --layout, or --release-probe.");
                 }
                 Console.WriteLine("PASS ({0} checks)", checks);
                 return 0;

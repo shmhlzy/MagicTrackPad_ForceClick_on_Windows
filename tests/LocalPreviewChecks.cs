@@ -55,8 +55,9 @@ namespace TrackpadForceClick
                 var general = LocalPreviewContent.Read(files.Binary, Kind(files.Binary), CancellationToken.None);
                 Check(general.Kind == LocalPreviewKind.Details && general.Details.Any(x => x.Value == "9 字节") &&
                     !general.Details.Any(x => x.Value == "快捷方式"), "ordinary unrecognized file information");
-                Check(LocalPreviewContent.Read(files.LegacyWord, Kind(files.LegacyWord), CancellationToken.None).OfferPeek,
-                    "legacy Word gets local file information and an explicit original-viewer option");
+                var unreadableDoc = LocalPreviewContent.Read(files.LegacyWord, Kind(files.LegacyWord), CancellationToken.None);
+                Check(Kind(files.LegacyWord) == LocalPreviewKind.Office && unreadableDoc.Kind == LocalPreviewKind.Details &&
+                    unreadableDoc.Issue == LocalPreviewIssue.Unreadable, "a non-Office file with a DOC extension falls back to details");
                 var seven = LocalPreviewContent.Read(files.SevenZip, Kind(files.SevenZip), CancellationToken.None);
                 Check(seven.Kind == LocalPreviewKind.Archive && seven.Entries.Length == 1 && seven.Entries[0].IsFolder &&
                     seven.Entries[0].Children[0].Name == "readme.txt" && seven.Entries[0].Children[0].Length == 4,
@@ -105,12 +106,12 @@ namespace TrackpadForceClick
             try
             {
                 WriteLargeOffice(document, workbook);
-                var word = LocalPreviewContent.ReadOffice(document, CancellationToken.None);
+                var word = LocalPreviewContent.ReadOffice(document, CancellationToken.None, new Size(860, 700));
                 Check(word.Kind == LocalPreviewKind.Office && !string.IsNullOrEmpty(word.Text) &&
                     word.Text.StartsWith(WordMarker, StringComparison.Ordinal) &&
-                    word.Text.Length <= 18000, "Word renders the leading excerpt when document.xml exceeds the byte budget");
-                var excel = LocalPreviewContent.ReadOffice(workbook, CancellationToken.None);
-                Check(excel.Kind == LocalPreviewKind.Office && excel.Table != null && excel.Table.Length == 60,
+                    word.Text.Length <= 18000 && word.PageImage != null, "Word paginates the leading excerpt when document.xml exceeds the byte budget");
+                var excel = LocalPreviewContent.ReadOffice(workbook, CancellationToken.None, new Size(860, 700));
+                Check(excel.Kind == LocalPreviewKind.Office && excel.Table != null && excel.Table.Length == 60 && excel.Excel != null,
                     "Excel renders the first 60 rows when the worksheet exceeds the byte budget");
                 Check(excel.Table[0].SequenceEqual(new[] { "先读到的值", "…", "行内值" }),
                     "The shared strings budget preserves resolved and inline cells when a later index is beyond the budget");
@@ -142,20 +143,23 @@ namespace TrackpadForceClick
                 CheckSession(files.RawFallback, anchor, root => Find<TextBlock>(root,
                     x => x.Name == "PreviewIssueText" && x.Text == "无法读取") != null);
                 CheckSession(string.Empty, anchor, root => Find<TextBlock>(root, x => x.Text == "包含") != null, RecycleBin);
-                CheckPeekAction(files.Word, anchor, root => Find<TextBox>(root, x => x.Text.Contains(WordMarker)) != null);
+                CheckPeekAction(files.Word, anchor, root => Find<System.Windows.Controls.Image>(root,
+                    x => x.Name == "WordPreviewPage" && x.Source != null) != null);
                 CheckPeekAction(files.Media, anchor, root => Find<TextBlock>(root, x => x.Text == "9 字节") != null);
                 CheckPeekAction(files.Media, anchor, root => Find<TextBlock>(root, x => x.Text == "9 字节") != null, hasPeek: false);
-                CheckSession(files.Workbook, anchor, root => Find<DataGrid>(root, x => x.Columns.Count >= 3 &&
-                    x.Items.Count == 2 && Find<TextBlock>(x, cell => cell.Text == "预算") != null &&
-                    Find<TextBlock>(x, cell => cell.Text == "状态") != null) != null);
+                CheckSession(files.Workbook, anchor, root => Find<ExcelSheetView>(root, sheet => sheet.IsVisible) != null);
                 CheckSession(files.Slides, anchor, root => Find<TextBox>(root, x => x.Text.Contains(SlideMarker)) != null);
+                CheckSession(files.Html, anchor, root => Find<System.Windows.Controls.Image>(root,
+                    x => x.Name == "RichDocumentPreviewPage" && x.Source != null) != null);
+                CheckSession(files.Rtf, anchor, root => Find<System.Windows.Controls.Image>(root,
+                    x => x.Name == "RichDocumentPreviewPage" && x.Source != null) != null);
                 CheckPdfSession(files.Pdf, anchor);
                 CheckSession(files.InvalidPdf, anchor, root => Find<TextBlock>(root,
                     x => x.Name == "PreviewIssueText" && x.Text == "无法读取") != null);
                 CheckEarlyClose(files.Text, anchor, area);
                 if (checkForeground) CheckFocusLoss(files.Text, anchor, area);
             }
-            Console.WriteLine("Local preview smoke passed: one HWND for 7z, generic files, RAW fallback, Recycle Bin, Word, Excel, PowerPoint and PDF.");
+            Console.WriteLine("Local preview smoke passed: one HWND for 7z, generic files, RAW fallback, Recycle Bin, Office, HTML, RTF and PDF.");
         }
 
         private static void CheckSession(string path, Rectangle anchor, Func<DependencyObject, bool> ready,
@@ -516,7 +520,7 @@ namespace TrackpadForceClick
         {
             private readonly string root = Path.Combine(Path.GetTempPath(), "trackpad-local-" + Guid.NewGuid().ToString("N"));
             internal readonly string Folder, Link, Executable, Text, Zip, Pdf, InvalidPdf, SevenZip, Binary, Media, RawImage, RawPreviewOnly, RawFallback;
-            internal readonly string Word, Workbook, Slides, LegacyWord;
+            internal readonly string Word, Workbook, Slides, LegacyWord, Html, Rtf;
             private readonly string member;
 
             internal Fixtures()
@@ -541,6 +545,8 @@ namespace TrackpadForceClick
                 Workbook = Path.Combine(root, "sample.xlsx");
                 Slides = Path.Combine(root, "sample.pptx");
                 LegacyWord = Path.Combine(root, "legacy.doc");
+                Html = Path.Combine(root, "saved.html");
+                Rtf = Path.Combine(root, "memo.rtf");
                 try
                 {
                     File.WriteAllBytes(member, new byte[5]);
@@ -562,6 +568,8 @@ namespace TrackpadForceClick
                     WriteRawPreview(RawPreviewOnly, false);
                     File.WriteAllBytes(RawFallback, new byte[24]);
                     File.WriteAllBytes(LegacyWord, new byte[16]);
+                    File.WriteAllText(Html, "<html><body><h1>Saved page</h1><p>Formatted preview</p></body></html>", Encoding.UTF8);
+                    File.WriteAllText(Rtf, @"{\rtf1\ansi\fs38\b Formatted memo}", Encoding.ASCII);
                     WriteOffice(Word, Workbook, Slides);
                 }
                 catch { Dispose(); throw; }
@@ -570,7 +578,7 @@ namespace TrackpadForceClick
             public void Dispose()
             {
                 foreach (string file in new[] { member, Link, Executable, Text, Zip, Pdf, InvalidPdf, SevenZip, Binary, Media, RawImage, RawPreviewOnly, RawFallback,
-                    Word, Workbook, Slides, LegacyWord })
+                    Word, Workbook, Slides, LegacyWord, Html, Rtf })
                     if (File.Exists(file)) File.Delete(file);
                 if (Directory.Exists(Folder)) Directory.Delete(Folder);
                 if (Directory.Exists(root)) Directory.Delete(root);

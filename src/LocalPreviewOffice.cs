@@ -16,8 +16,8 @@ namespace TrackpadForceClick
         private enum OfficeFormat { Unsupported, Word, Excel, PowerPoint }
         private const int TextLength = 18000;
         private const int TextLines = 200;
-        private const int SheetRows = 60;
-        private const int SheetColumns = 12;
+        private const int SheetRows = ExcelWorksheetLayout.RowLimit;
+        private const int SheetColumns = ExcelWorksheetLayout.ColumnLimit;
         private const int CellLength = 240;
         private const int MetadataLimit = 512 * 1024;
         private const int BodyLimit = 8 * 1024 * 1024;
@@ -59,16 +59,20 @@ namespace TrackpadForceClick
                     switch (family)
                     {
                         case OfficeFormat.Word:
-                            content.Text = ReadWordParagraphs(archive, main ?? "word/document.xml", token);
+                            string document = main ?? "word/document.xml";
+                            content.Text = ReadWordParagraphs(archive, document, token);
                             content.Summary = "Word · 正文节选";
+                            if (limit.HasValue || firstPage != null)
+                                content = LocalPreviewWord.Render(archive, document, content,
+                                    limit ?? new System.Drawing.Size(1600, 1200), firstPage, token);
                             break;
                         case OfficeFormat.Excel:
-                            ReadWorkbook(content, archive, main ?? "xl/workbook.xml", token);
+                            ReadWorkbook(content, archive, main ?? "xl/workbook.xml", limit.HasValue || firstPage != null, token);
                             break;
                         default:
                             throw new InvalidDataException("无法识别 Office 文件类型。");
                     }
-                    if (string.IsNullOrWhiteSpace(content.Text) && content.Table == null)
+                    if (string.IsNullOrWhiteSpace(content.Text) && content.Table == null && content.PageImage == null)
                     {
                         content.PageImage = ReadThumbnail(archive, relationships, token);
                         if (content.PageImage != null) content.Summary = family + " · 文档缩略图";
@@ -79,7 +83,7 @@ namespace TrackpadForceClick
             return content;
         }
 
-        private static void ReadWorkbook(LocalPreviewContent content, ZipArchive archive, string workbook, CancellationToken token)
+        private static void ReadWorkbook(LocalPreviewContent content, ZipArchive archive, string workbook, bool draw, CancellationToken token)
         {
             XmlDocument book = ReadMetadata(archive, workbook, token);
             XmlDocument links = ReadMetadata(archive, RelationshipsPath(workbook), token);
@@ -103,7 +107,18 @@ namespace TrackpadForceClick
                 " · 最多 60 行、12 列";
             if (sheet == null) return;
             string strings = FindTarget(links, workbook, null, "sharedStrings") ?? "xl/sharedStrings.xml";
-            content.Table = ReadWorksheet(archive, sheet, strings, token);
+            string stylePart = FindTarget(links, workbook, null, "styles") ?? "xl/styles.xml";
+            var settings = OfficePreviewXml.Child(book == null ? null : book.DocumentElement, "workbookPr");
+            string date1904 = OfficePreviewXml.Attribute(settings, "date1904");
+            var style = new ExcelPreviewStyles(ReadOptionalMetadata(archive, stylePart, token),
+                ReadTheme(archive, workbook, links, token), date1904 == "1" || date1904 == "true");
+            var layout = new ExcelWorksheetLayout();
+            ExcelPreviewCell[][] cells;
+            content.Table = ReadWorksheet(archive, sheet, strings, style, layout, out cells, token);
+            if (!draw || content.Table == null) return;
+            try { content.Excel = ExcelSheetPreview.Draw(cells, content.Table, layout, style, token); }
+            catch (ArgumentException ex) { System.Diagnostics.Debug.WriteLine(ex); }
+            catch (InvalidOperationException ex) { System.Diagnostics.Debug.WriteLine(ex); }
         }
 
         private static string ReadWordParagraphs(ZipArchive archive, string path, CancellationToken token)
@@ -135,25 +150,29 @@ namespace TrackpadForceClick
             return text.ToString().TrimEnd('\r', '\n');
         }
 
-        private sealed class Cell
+        private static string[][] ReadWorksheet(ZipArchive archive, string path, string stringsPath, ExcelPreviewStyles styles,
+            ExcelWorksheetLayout layout, out ExcelPreviewCell[][] result, CancellationToken token)
         {
-            internal string Value;
-            internal int SharedIndex = -1;
-        }
-
-        private static string[][] ReadWorksheet(ZipArchive archive, string path, string stringsPath, CancellationToken token)
-        {
+            result = new ExcelPreviewCell[SheetRows][];
             ZipArchiveEntry sheet = archive.GetEntry(path);
             if (sheet == null) return null;
-            int columns = 0;
-            var rows = new List<Cell[]>();
+            int columns = 0, rowCount = 0, nextRow = 0;
+            var rows = result;
             var shared = new HashSet<int>();
+            bool inspectTail = sheet.Length <= 512 * 1024;
             ReadPrefix(sheet, token, reader => {
-                while (rows.Count < SheetRows && reader.Read())
+                while (reader.Read())
                 {
                     token.ThrowIfCancellationRequested();
-                    if (reader.NodeType != XmlNodeType.Element || reader.LocalName != "row") continue;
-                    var cells = new Cell[SheetColumns];
+                    if (reader.NodeType != XmlNodeType.Element) continue;
+                    if (reader.LocalName != "row") { layout.Read(reader); continue; }
+                    int absolute = Math.Max(nextRow, Math.Min(1048575, OfficePreviewXml.Integer(reader.GetAttribute("r"), nextRow + 1) - 1));
+                    if (rowCount == 0 && absolute >= SheetRows) layout.FirstRow = absolute;
+                    nextRow = absolute + 1;
+                    int index = absolute - layout.FirstRow;
+                    if (index >= SheetRows) { if (!inspectTail) break; continue; }
+                    var cells = new ExcelPreviewCell[SheetColumns];
+                    int? rowStyle = layout.TrackRow(reader, index);
                     int next = 0;
                     using (XmlReader row = reader.ReadSubtree())
                     {
@@ -164,26 +183,34 @@ namespace TrackpadForceClick
                             int col = ColumnIndex(row.GetAttribute("r"), next);
                             next = col + 1;
                             if (col >= SheetColumns) continue;
-                            var cell = ReadCell(row, token);
+                            var cell = ReadCell(row, rowStyle ?? layout.ColumnStyles[col], token);
                             cells[col] = cell;
                             columns = Math.Max(columns, col + 1);
                             if (cell.SharedIndex >= 0) shared.Add(cell.SharedIndex);
                         }
                     }
-                    rows.Add(cells);
+                    rows[index] = cells;
+                    rowCount = Math.Max(rowCount, index + 1);
+                    if (rowCount == SheetRows && !inspectTail) break;
                 }
             });
-            if (rows.Count == 0 || columns == 0) return null;
+            if (rowCount == 0 || columns == 0) return null;
+            foreach (ExcelPreviewRange merge in layout.Merges)
+            {
+                rowCount = Math.Min(SheetRows, Math.Max(rowCount, merge.Bottom - layout.FirstRow + 1));
+                columns = Math.Min(SheetColumns, Math.Max(columns, merge.Right + 1));
+            }
             var strings = ReadSharedStrings(archive.GetEntry(stringsPath), shared, token);
-            var table = new string[rows.Count][];
+            var table = new string[rowCount][];
             for (int row = 0; row < table.Length; row++)
             {
                 table[row] = new string[columns];
                 for (int col = 0; col < columns; col++)
                 {
-                    Cell cell = rows[row][col];
+                    ExcelPreviewCell cell = rows[row] == null ? null : rows[row][col];
                     string value;
-                    table[row][col] = cell == null ? string.Empty : cell.SharedIndex < 0 ? cell.Value :
+                    table[row][col] = cell == null ? string.Empty : cell.Number ? styles.FormatNumber(cell.Value, cell.Style) :
+                        cell.SharedIndex < 0 ? cell.Value :
                         strings.TryGetValue(cell.SharedIndex, out value) ? value : "…";
                 }
             }
@@ -204,9 +231,10 @@ namespace TrackpadForceClick
             return column == 0 ? next : column - 1;
         }
 
-        private static Cell ReadCell(XmlReader reader, CancellationToken token)
+        private static ExcelPreviewCell ReadCell(XmlReader reader, int rowStyle, CancellationToken token)
         {
             string type = reader.GetAttribute("t");
+            int style = Math.Max(0, OfficePreviewXml.Integer(reader.GetAttribute("s"), rowStyle));
             var value = new StringBuilder();
             var formula = new StringBuilder();
             using (XmlReader cell = reader.ReadSubtree())
@@ -223,10 +251,11 @@ namespace TrackpadForceClick
             string text = value.ToString();
             int index;
             if (type == "s" && int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out index))
-                return new Cell { SharedIndex = index, Value = text };
+                return new ExcelPreviewCell { SharedIndex = index, Value = text, Style = style };
             if (type == "b") text = text == "1" ? "TRUE" : text == "0" ? "FALSE" : text;
             if (text.Length == 0 && formula.Length != 0) text = "=" + formula;
-            return new Cell { Value = text };
+            return new ExcelPreviewCell { Value = text, Style = style, Number =
+                (string.IsNullOrEmpty(type) || type == "n") && text.Length > 0 && text[0] != '=' };
         }
 
         private static Dictionary<int, string> ReadSharedStrings(ZipArchiveEntry entry, HashSet<int> needed, CancellationToken token)
@@ -282,14 +311,14 @@ namespace TrackpadForceClick
             }
         }
 
-        private static void ReadPrefix(ZipArchiveEntry entry, CancellationToken token, Action<XmlReader> read)
+        internal static void ReadPrefix(ZipArchiveEntry entry, CancellationToken token, Action<XmlReader> read, int limit = BodyLimit)
         {
             token.ThrowIfCancellationRequested();
-            var budget = new PreviewPartBudget(BodyLimit);
+            var budget = new PreviewPartBudget(limit);
             try
             {
                 // A large part can still have a complete preview near the beginning.
-                using (XmlReader reader = PreviewXmlBudget.OpenReader(budget.OpenStream(entry.Open(), BodyLimit, token), BodyLimit))
+                using (XmlReader reader = PreviewXmlBudget.OpenReader(budget.OpenStream(entry.Open(), limit, token), limit))
                     read(reader);
             }
             catch (InvalidDataException) { if (!budget.LimitExceeded) throw; }
@@ -304,6 +333,21 @@ namespace TrackpadForceClick
             return new PreviewXmlBudget(MetadataLimit).Read(entry, MetadataLimit, token);
         }
 
+        internal static XmlDocument ReadOptionalMetadata(ZipArchive archive, string part, CancellationToken token)
+        {
+            if (part == null) return null;
+            try { return ReadMetadata(archive, part, token); }
+            catch (IOException) { return null; }
+            catch (InvalidDataException) { return null; }
+            catch (XmlException) { return null; }
+        }
+
+        internal static OfficePreviewTheme ReadTheme(ZipArchive archive, string owner, XmlDocument relationships, CancellationToken token)
+        {
+            var target = FindTarget(relationships, owner, null, "theme");
+            return new OfficePreviewTheme(ReadOptionalMetadata(archive, target, token));
+        }
+
         internal static string RelationshipsPath(string part)
         {
             int slash = part.LastIndexOf('/') + 1;
@@ -316,7 +360,7 @@ namespace TrackpadForceClick
             return string.IsNullOrEmpty(id) ? item.GetAttribute("id", StrictRelationship) : id;
         }
 
-        private static string FindTarget(XmlDocument links, string from, string id, string role)
+        internal static string FindTarget(XmlDocument links, string from, string id, string role)
         {
             if (links == null) return null;
             foreach (XmlElement item in links.GetElementsByTagName("Relationship", "*"))

@@ -11,8 +11,9 @@ using System.Windows.Media.Imaging;
 
 namespace TrackpadForceClick
 {
-    internal enum LocalPreviewKind { None, Details, Text, Archive, Pdf, ShellItem, Office, Visio }
+    internal enum LocalPreviewKind { None, Details, Text, Archive, Pdf, ShellItem, Office, Visio, RichDocument }
     internal enum PowerPointPreviewState { None, Loading, Rendered, Partial, Fallback }
+    internal enum WordPreviewState { None, Preliminary, Paginated, Partial }
 
     internal sealed class LocalArchiveItem
     {
@@ -43,7 +44,7 @@ namespace TrackpadForceClick
         };
         private static readonly HashSet<string> PeekContentExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             ".doc", ".docx", ".docm", ".dot", ".dotx", ".xls", ".xlsx", ".xlsm", ".xlsb", ".ppt", ".pptx", ".pptm",
-            ".pps", ".ppsx", ".rtf", ".odt", ".ods", ".odp", ".html", ".htm", ".mhtml", ".sqlite", ".sqlite3", ".db",
+            ".pps", ".ppsx", ".rtf", ".odt", ".ods", ".odp", ".html", ".htm", ".mht", ".mhtml", ".sqlite", ".sqlite3", ".db",
             ".svg", ".eml", ".msg", ".avif", ".heic", ".heif", ".ico", ".webp",
             ".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg", ".wma", ".mp4", ".m4v", ".mkv", ".mov", ".avi",
             ".webm", ".wmv", ".mpeg", ".mpg", ".ts", ".mts", ".m2ts", ".rar", ".cab", ".iso"
@@ -54,9 +55,11 @@ namespace TrackpadForceClick
         internal string Title, Summary, Text, PageTitle;
         internal string SpeakerNotes;
         internal PowerPointPreviewState PowerPoint;
+        internal WordPreviewState Word;
         internal KeyValuePair<string, string>[] Details;
         internal LocalArchiveItem[] Entries;
         internal string[][] Table;
+        internal ExcelSheetPreview Excel;
         internal BitmapSource Icon, PageImage, MotionPageImage;
         internal int PageIndex, PageCount;
         internal bool OfferPeek;
@@ -81,18 +84,20 @@ namespace TrackpadForceClick
             string extension = Path.GetExtension(path);
             if (TextExtensions.Contains(extension)) return LocalPreviewKind.Text;
             if (LocalPreviewSevenZip.Supports(extension)) return LocalPreviewKind.Archive;
-            if (LocalPreviewOffice.Supports(extension)) return LocalPreviewKind.Office;
+            if (LocalPreviewOffice.Supports(extension) || LocalPreviewLegacyOffice.Supports(extension)) return LocalPreviewKind.Office;
             switch (extension.ToLowerInvariant())
             {
                 case ".exe": case ".lnk": case ".url": return LocalPreviewKind.Details;
                 case ".zip": return LocalPreviewKind.Archive;
                 case ".pdf": return LocalPreviewKind.Pdf;
                 case ".vsdx": return LocalPreviewKind.Visio;
+                case ".rtf": case ".mht": case ".mhtml": case ".htm": case ".html": return LocalPreviewKind.RichDocument;
                 default: return LocalPreviewKind.Details;
             }
         }
 
-        internal static LocalPreviewContent Read(string path, LocalPreviewKind kind, CancellationToken token)
+        internal static LocalPreviewContent Read(string path, LocalPreviewKind kind, CancellationToken token,
+            System.Drawing.Size? limit = null)
         {
             token.ThrowIfCancellationRequested();
             switch (kind)
@@ -100,7 +105,8 @@ namespace TrackpadForceClick
                 case LocalPreviewKind.Details: return ReadDetails(path, token);
                 case LocalPreviewKind.Text: return ReadText(path, token);
                 case LocalPreviewKind.Archive: return ReadArchive(path, token);
-                case LocalPreviewKind.Office: return ReadOffice(path, token);
+                case LocalPreviewKind.Office: return ReadOffice(path, token, limit);
+                case LocalPreviewKind.RichDocument: return LocalPreviewRichDocument.Read(path, limit, token);
                 default: throw new ArgumentOutOfRangeException("kind");
             }
         }
@@ -376,7 +382,13 @@ namespace TrackpadForceClick
         internal static LocalPreviewContent ReadOffice(string path, CancellationToken token,
             System.Drawing.Size? limit = null, Action<LocalPreviewContent> firstPage = null)
         {
-            try { return LocalPreviewOffice.Read(path, token, limit, firstPage); }
+            try
+            {
+                return LocalPreviewLegacyOffice.Supports(Path.GetExtension(path))
+                    ? LocalPreviewLegacyOffice.Read(path, limit, token)
+                    : LocalPreviewOffice.Read(path, token, limit, firstPage);
+            }
+            catch (LocalPreviewReadException ex) { return ReadFallbackDetails(path, token, ex.Issue); }
             catch (IOException) { return ReadFallbackDetails(path, token); }
             catch (InvalidDataException) { return ReadFallbackDetails(path, token); }
             catch (System.Xml.XmlException) { return ReadFallbackDetails(path, token); }

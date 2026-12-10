@@ -132,35 +132,42 @@ namespace TrackpadForceClick
 
         private XmlDocument ReadBounded(Stream input, int limit, CancellationToken token, string preserveWhitespaceIn)
         {
+            using (XmlReader reader = OpenReader(input, limit)) return ReadDocument(reader, token, preserveWhitespaceIn);
+        }
+
+        internal XmlElement ReadElement(XmlReader reader, CancellationToken token)
+        {
+            using (XmlReader fragment = reader.ReadSubtree()) return ReadDocument(fragment, token, "t").DocumentElement;
+        }
+
+        private XmlDocument ReadDocument(XmlReader reader, CancellationToken token, string preserveWhitespaceIn)
+        {
             var document = new XmlDocument { XmlResolver = null };
             XmlNode parent = document;
-            using (XmlReader reader = OpenReader(input, limit))
+            while (reader.Read())
             {
-                while (reader.Read())
+                if ((nodesRemaining & 127) == 0) token.ThrowIfCancellationRequested();
+                if (--nodesRemaining < 0 || reader.Depth > 96 || reader.AttributeCount > 128)
+                    throw new InvalidDataException("文档部件的 XML 结构超出预览限制。");
+                if (reader.NodeType == XmlNodeType.Element)
                 {
-                    if ((nodesRemaining & 127) == 0) token.ThrowIfCancellationRequested();
-                    if (--nodesRemaining < 0 || reader.Depth > 96 || reader.AttributeCount > 128)
-                        throw new InvalidDataException("文档部件的 XML 结构超出预览限制。");
-                    if (reader.NodeType == XmlNodeType.Element)
+                    XmlElement element = document.CreateElement(reader.Prefix, reader.LocalName, reader.NamespaceURI);
+                    while (reader.MoveToNextAttribute())
                     {
-                        XmlElement element = document.CreateElement(reader.Prefix, reader.LocalName, reader.NamespaceURI);
-                        while (reader.MoveToNextAttribute())
-                        {
-                            XmlAttribute attribute = document.CreateAttribute(reader.Prefix, reader.LocalName, reader.NamespaceURI);
-                            attribute.Value = reader.Value;
-                            element.Attributes.Append(attribute);
-                        }
-                        reader.MoveToElement();
-                        parent.AppendChild(element);
-                        if (!reader.IsEmptyElement) parent = element;
+                        XmlAttribute attribute = document.CreateAttribute(reader.Prefix, reader.LocalName, reader.NamespaceURI);
+                        attribute.Value = reader.Value;
+                        element.Attributes.Append(attribute);
                     }
-                    else if (reader.NodeType == XmlNodeType.EndElement) parent = parent.ParentNode;
-                    else if (parent.NodeType == XmlNodeType.Element &&
-                        (reader.NodeType == XmlNodeType.Text || reader.NodeType == XmlNodeType.CDATA ||
-                         reader.NodeType == XmlNodeType.SignificantWhitespace ||
-                         (reader.NodeType == XmlNodeType.Whitespace && parent.LocalName == preserveWhitespaceIn)))
-                        parent.AppendChild(document.CreateTextNode(reader.Value));
+                    reader.MoveToElement();
+                    parent.AppendChild(element);
+                    if (!reader.IsEmptyElement) parent = element;
                 }
+                else if (reader.NodeType == XmlNodeType.EndElement) parent = parent.ParentNode;
+                else if (parent.NodeType == XmlNodeType.Element &&
+                    (reader.NodeType == XmlNodeType.Text || reader.NodeType == XmlNodeType.CDATA ||
+                     reader.NodeType == XmlNodeType.SignificantWhitespace ||
+                     (reader.NodeType == XmlNodeType.Whitespace && parent.LocalName == preserveWhitespaceIn)))
+                    parent.AppendChild(document.CreateTextNode(reader.Value));
             }
             token.ThrowIfCancellationRequested();
             return document;

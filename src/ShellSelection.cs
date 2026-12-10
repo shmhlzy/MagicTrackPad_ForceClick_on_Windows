@@ -323,8 +323,10 @@ namespace TrackpadForceClick
                 doc = Get(browser,"Document");
                 if (doc == null) { issue = SelectionIssue.ViewPending; return null; }
                 int count = 0;
+                bool selectedBeforeRead = false;
                 if (target.HoverPosition == null)
                 {
+                    selectedBeforeRead = inlineEditor == null && IsSelected(hit);
                     items = Call(doc,"SelectedItems");
                     if (items == null) { issue = SelectionIssue.ViewPending; return null; }
                     count = Convert.ToInt32(Get(items,"Count"));
@@ -333,40 +335,45 @@ namespace TrackpadForceClick
                 }
                 string selectedName = selected == null ? null : Get(selected,"Name") as string;
                 string selectedId = selected == null ? null : Get(selected,"Path") as string;
-                int index;
-                bool numericIndex = Int32.TryParse(row.AutomationId,System.Globalization.NumberStyles.None,
-                    System.Globalization.CultureInfo.InvariantCulture,out index) && index >= 0;
-                var pointed = numericIndex ? ViewHitPath.FromViewIndex(browser,target,index,rowName) : null;
-                if (pointed == null && !ExplorerNameMatches(rowName,selectedName,selectedId))
-                {
+                if (selectedBeforeRead && !ExplorerNameMatches(label,selectedName,selectedId))
                     label = NameColumn(hit) ?? rowName;
-                    if (numericIndex && label != rowName) pointed = ViewHitPath.FromViewIndex(browser,target,index,label);
-                }
-                if (pointed == null && target.ExplorerSelectSent && IsSelected(hit) &&
-                    inlineEditor == null &&
-                    ConfirmedExplorerSelectionChange(target.ExplorerSelectionBeforeRequest,selectedId,label,selectedName))
+
+                // Grouped results can number UIA rows differently from IFolderView.
+                // Read the single native selection while the exact hit row is selected.
+                // A selection already in place is valid, including across repeat presses.
+                if (ConfirmsExplorerHit(count, selectedBeforeRead, selectedBeforeRead && IsSelected(hit),
+                    label, selectedName, selectedId))
                 {
                     var match = ShellPreviewItem.FromFolderItem(selected);
-                    if (match != null)
+                    if (match != null && ContainsHit(browser,target))
                     {
                         target.ExplorerItemSelected = true;
                         return BindWithImageAnchor(target, match, row.BoundingRectangle);
                     }
                 }
 
+                // A virtual folder can contain several rows with the same display
+                // name. For a press, resolve such a row via its own selection.
+                string folderPath = target.HoverPosition == null ? ExplorerFolderPath(doc) : null;
+                bool canMapIndex = target.HoverPosition != null || IsExplorerFileSystemFolder(folderPath);
+                int index;
+                bool numericIndex = Int32.TryParse(row.AutomationId,System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture,out index) && index >= 0;
+                var pointed = canMapIndex && numericIndex ? ViewHitPath.FromViewIndex(browser,target,index,rowName) : null;
+                if (pointed == null && !ExplorerNameMatches(rowName,selectedName,selectedId))
+                {
+                    label = NameColumn(hit) ?? rowName;
+                    if (canMapIndex && numericIndex && label != rowName)
+                        pointed = ViewHitPath.FromViewIndex(browser,target,index,label);
+                }
+
                 // ParseName is relative to this tab's folder. It does not walk a large
                 // directory or guess a file type from its extension. An ambiguous
                 // hidden-extension name falls through to selecting the exact UIA row.
-                if (pointed == null) pointed = ParseExplorerItem(doc,label,target);
+                if (pointed == null && canMapIndex) pointed = ParseExplorerItem(doc,label,target,folderPath);
                 if (target.CoveredSelectionFallback)
                 {
-                    var confirmed = ShellPreviewItem.FromFolderItem(selected);
-                    if (confirmed == null || string.IsNullOrEmpty(selectedId) || !IsSelected(hit) ||
-                        !ExplorerNameMatches(label, selectedName, selectedId) ||
-                        (pointed != null && !MatchesIdentity(pointed, selectedId)))
-                    { issue = SelectionIssue.SelectionPending; return null; }
-                    target.ExplorerItemSelected = true;
-                    return BindWithImageAnchor(target, confirmed, row.BoundingRectangle);
+                    issue = SelectionIssue.SelectionPending; return null;
                 }
                 if (target.HoverPosition != null)
                 {
@@ -401,7 +408,6 @@ namespace TrackpadForceClick
                     if (hit.TryGetCurrentPattern(SelectionItemPattern.Pattern,out pattern))
                     {
                         target.ExplorerSelectSent = true;
-                        target.ExplorerSelectionBeforeRequest = selectedId;
                         if (!target.MaySelectExplorerItem() || Native.GetForegroundWindow()!=target.Foreground)
                         { issue = SelectionIssue.ViewPending; return null; }
                         try { ((SelectionItemPattern)pattern).Select(); }
@@ -462,10 +468,11 @@ namespace TrackpadForceClick
                 string.Equals(name,Path.GetFileName(identity),StringComparison.OrdinalIgnoreCase);
         }
 
-        internal static bool ConfirmedExplorerSelectionChange(string oldIdentity,string newIdentity,string hitName,string selectedName)
+        internal static bool ConfirmsExplorerHit(int count, bool selectedBefore, bool selectedAfter,
+            string hitName, string selectedName, string identity)
         {
-            return !string.IsNullOrEmpty(newIdentity) && !string.Equals(oldIdentity,newIdentity,StringComparison.OrdinalIgnoreCase) &&
-                ExplorerNameMatches(hitName,selectedName,newIdentity);
+            return count == 1 && selectedBefore && selectedAfter && !string.IsNullOrEmpty(identity) &&
+                ExplorerNameMatches(hitName,selectedName,identity);
         }
 
         internal static string NameColumn(AutomationElement item)
@@ -486,7 +493,26 @@ namespace TrackpadForceClick
             return text == null ? null : text.Current.Name;
         }
 
-        private static ShellPreviewItem ParseExplorerItem(object document,string name,PreviewTarget target)
+        private static string ExplorerFolderPath(object document)
+        {
+            object folder = null, self = null;
+            try
+            {
+                folder = Get(document,"Folder");
+                self = folder == null ? null : Get(folder,"Self");
+                return self == null ? null : Get(self,"Path") as string;
+            }
+            finally { Release(self); Release(folder); }
+        }
+
+        internal static bool IsExplorerFileSystemFolder(string path)
+        {
+            return !string.IsNullOrEmpty(path) &&
+                ((path.Length >= 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/')) ||
+                 path.StartsWith(@"\\",StringComparison.Ordinal));
+        }
+
+        private static ShellPreviewItem ParseExplorerItem(object document,string name,PreviewTarget target,string folderPath)
         {
             if (document == null || string.IsNullOrWhiteSpace(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
                 name == "." || name == "..") return null;
@@ -502,12 +528,15 @@ namespace TrackpadForceClick
                 // A search/library view may contain identically named items from
                 // different directories. In such views use the actual selected row.
                 if (item.NativeOnly) return null;
-                self=Get(folder,"Self");
-                if (self == null) return null;
-                string parent=Get(self,"Path") as string;
+                if (folderPath == null)
+                {
+                    self=Get(folder,"Self");
+                    if (self == null) return null;
+                    folderPath=Get(self,"Path") as string;
+                }
                 string actualParent=Path.GetDirectoryName(item.FilePath);
-                if (string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(actualParent) ||
-                    !string.Equals(parent.TrimEnd('\\','/'),actualParent.TrimEnd('\\','/'),StringComparison.OrdinalIgnoreCase)) return null;
+                if (string.IsNullOrEmpty(folderPath) || string.IsNullOrEmpty(actualParent) ||
+                    !string.Equals(folderPath.TrimEnd('\\','/'),actualParent.TrimEnd('\\','/'),StringComparison.OrdinalIgnoreCase)) return null;
                 if (item.NeedsPrivatePreview(target)) return null;
                 return item;
             }

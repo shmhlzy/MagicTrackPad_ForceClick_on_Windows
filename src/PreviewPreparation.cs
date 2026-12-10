@@ -74,7 +74,6 @@ namespace TrackpadForceClick
         internal bool DesktopFromPointer, DesktopItemSelected;
         internal bool ExplorerFromPointer, ExplorerItemSelected, ExplorerSelectSent;
         internal bool UnchangedInlineRename;
-        internal string ExplorerSelectionBeforeRequest;
         internal Func<bool> MaySelectExplorerItem;
         internal IntPtr ForegroundAtDown;
         internal IntPtr CoveringRetainedWindow;

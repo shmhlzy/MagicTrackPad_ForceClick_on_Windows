@@ -5,6 +5,7 @@ using System.Runtime.InteropServices.ComTypes;
 using System.Threading;
 using System.Xml;
 using StorageStat = System.Runtime.InteropServices.ComTypes.STATSTG;
+using Storage = TrackpadForceClick.CompoundPreviewStorage;
 
 namespace TrackpadForceClick
 {
@@ -205,13 +206,13 @@ namespace TrackpadForceClick
             // Open only these two real CFB streams, without extracting or
             // activating anything described by the Office file.
             const uint shareDenyWrite = 0x20;
-            int apartment = CoInitializeEx(IntPtr.Zero, 0);
+            int apartment = Storage.CoInitializeEx(IntPtr.Zero, 0);
             if (apartment < 0 && apartment != unchecked((int)0x80010106)) return false;
-            IOfficeStorage storage = null;
+            Storage.IOfficeStorage storage = null;
             IStream info = null, package = null;
             try
             {
-                if (StgOpenStorage(path, IntPtr.Zero, shareDenyWrite, IntPtr.Zero, 0, out storage) != 0 ||
+                if (Storage.StgOpenStorage(path, IntPtr.Zero, shareDenyWrite, IntPtr.Zero, 0, out storage) != 0 ||
                     storage == null || storage.OpenStream("EncryptionInfo", IntPtr.Zero, 0x10, 0, out info) != 0 ||
                     info == null || storage.OpenStream("EncryptedPackage", IntPtr.Zero, 0x10, 0, out package) != 0 ||
                     package == null) return false;
@@ -240,7 +241,7 @@ namespace TrackpadForceClick
                 if (package != null) Marshal.ReleaseComObject(package);
                 if (info != null) Marshal.ReleaseComObject(info);
                 if (storage != null) Marshal.ReleaseComObject(storage);
-                if (apartment >= 0) CoUninitialize();
+                if (apartment >= 0) Storage.CoUninitialize();
             }
         }
 
@@ -326,19 +327,5 @@ namespace TrackpadForceClick
             return table;
         }
 
-        [DllImport("ole32.dll")] private static extern int CoInitializeEx(IntPtr reserved, uint mode);
-        [DllImport("ole32.dll")] private static extern void CoUninitialize();
-        [DllImport("ole32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-        private static extern int StgOpenStorage(string path, IntPtr priority, uint flags, IntPtr excluded,
-            uint reserved, out IOfficeStorage storage);
-
-        [ComImport, Guid("0000000B-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IOfficeStorage
-        {
-            [PreserveSig] int CreateStream([MarshalAs(UnmanagedType.LPWStr)] string name, uint mode,
-                uint reserved1, uint reserved2, out IStream stream);
-            [PreserveSig] int OpenStream([MarshalAs(UnmanagedType.LPWStr)] string name, IntPtr reserved1,
-                uint mode, uint reserved2, out IStream stream);
-        }
     }
 }
