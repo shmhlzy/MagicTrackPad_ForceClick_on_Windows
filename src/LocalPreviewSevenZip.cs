@@ -93,7 +93,8 @@ namespace TrackpadForceClick
                 extension.Equals(".rar", StringComparison.OrdinalIgnoreCase);
             string sevenZip = prefersSevenZip ? SevenZipPath() : null;
             string tar = SystemTarPath();
-            Func<bool> viaSevenZip = () => ReadWithSevenZip(path, entries, token, sevenZip);
+            Func<bool> viaSevenZip = () => ReadWithSevenZip(path, entries, token,
+                prefersSevenZip ? sevenZip : SevenZipPath());
             if (tar == null) complete = viaSevenZip();
             else
             {
@@ -202,10 +203,9 @@ namespace TrackpadForceClick
             return Add(entries, new Entry { Path = path, Directory = kind == 'd', Size = size });
         }
 
-        private static bool ReadWithSevenZip(string path, List<Entry> entries, CancellationToken token, string executable = null)
+        private static bool ReadWithSevenZip(string path, List<Entry> entries, CancellationToken token, string executable)
         {
             token.ThrowIfCancellationRequested();
-            executable = executable ?? SevenZipPath();
             if (executable == null) throw new InvalidDataException("系统无法读取此压缩包目录。");
 
             // The Windows tar build uses its ANSI code page for filenames.

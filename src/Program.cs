@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Xml;
 using System.Xml.Serialization;
@@ -15,9 +16,9 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Trackpad ForceClick")]
 [assembly: AssemblyProduct("Trackpad ForceClick")]
 [assembly: AssemblyDescription("妙控板两段压感、文件预览与驱动设置")]
-[assembly: AssemblyVersion("2.1.3.0")]
-[assembly: AssemblyFileVersion("2.1.3.0")]
-[assembly: AssemblyInformationalVersion("2.1.3")]
+[assembly: AssemblyVersion("2.1.4.0")]
+[assembly: AssemblyFileVersion("2.1.4.0")]
+[assembly: AssemblyInformationalVersion("2.1.4")]
 
 namespace TrackpadForceClick
 {
@@ -520,8 +521,12 @@ namespace TrackpadForceClick
             try
             {
                 var change = LoginStartup.ApplyAsync(appliedStartup, desired, Application.ExecutablePath);
-                if (await System.Threading.Tasks.Task.WhenAny(change, System.Threading.Tasks.Task.Delay(20000)) != change &&
-                    !IsDisposed && !Disposing) Report("Windows 仍在更新启动设置，预览功能可以继续使用。");
+                using (var notice = new CancellationTokenSource())
+                {
+                    bool stillWorking = await Task.WhenAny(change, Task.Delay(20000, notice.Token)) != change;
+                    notice.Cancel();
+                    if (stillWorking && !IsDisposed && !Disposing) Report("Windows 仍在更新启动设置，预览功能可以继续使用。");
+                }
                 await change;
                 appliedStartup = desired;
                 Report("启动设置已更新，下次启动时生效。");

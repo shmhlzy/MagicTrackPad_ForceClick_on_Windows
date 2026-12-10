@@ -9,6 +9,7 @@ namespace TrackpadForceClick
     internal sealed class PreviewPartBudget
     {
         private int remaining;
+        internal bool LimitExceeded { get; private set; }
 
         internal PreviewPartBudget(int maximumBytes) { remaining = maximumBytes; }
 
@@ -38,8 +39,9 @@ namespace TrackpadForceClick
             }
         }
 
-        private static InvalidDataException SizeLimit()
+        private InvalidDataException SizeLimit()
         {
+            LimitExceeded = true;
             return new InvalidDataException("文档部件解压后超出预览大小限制。");
         }
 
@@ -67,7 +69,7 @@ namespace TrackpadForceClick
                     if (input.ReadByte() != -1)
                     {
                         if (budget.remaining > 0) budget.remaining--;
-                        throw SizeLimit();
+                        throw budget.SizeLimit();
                     }
                     return 0;
                 }
@@ -120,9 +122,19 @@ namespace TrackpadForceClick
         internal XmlDocument Read(ZipArchiveEntry entry, int limit, CancellationToken token, string preserveWhitespaceIn = null)
         {
             token.ThrowIfCancellationRequested();
+            return ReadBounded(bytes.Open(entry, limit, token), limit, token, preserveWhitespaceIn);
+        }
+
+        internal XmlDocument ReadStream(Stream input, int limit, CancellationToken token)
+        {
+            return ReadBounded(bytes.OpenStream(input, limit, token), limit, token, null);
+        }
+
+        private XmlDocument ReadBounded(Stream input, int limit, CancellationToken token, string preserveWhitespaceIn)
+        {
             var document = new XmlDocument { XmlResolver = null };
             XmlNode parent = document;
-            using (XmlReader reader = OpenReader(bytes.Open(entry, limit, token), limit))
+            using (XmlReader reader = OpenReader(input, limit))
             {
                 while (reader.Read())
                 {

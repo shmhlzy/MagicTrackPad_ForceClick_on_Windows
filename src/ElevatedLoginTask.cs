@@ -432,9 +432,7 @@ namespace TrackpadForceClick
                 RejectReparsePoint(file);
                 CheckProtection(File.GetAccessControl(file, AccessControlSections.Access | AccessControlSections.Owner), file);
             }
-            if (hasZip && (!MatchesHash(files[1], ZipExeHash) || !MatchesHash(files[2], ZipDllHash)))
-                throw new IOException("附带的 7-Zip 文件与本版本发布包不一致，请重新解压完整的便携包。");
-            if (HashPayload(files) != payloadId)
+            if (HashPayload(files, hasZip) != payloadId)
                 throw new IOException("管理员登录启动文件与当前版本不一致。");
         }
 
@@ -486,24 +484,22 @@ namespace TrackpadForceClick
             return true;
         }
 
-        private static string HashPayload(IEnumerable<string> files)
+        private static string HashPayload(IList<string> files, bool verifyBundledSevenZip = false)
         {
             using (var sha = SHA256.Create())
             {
                 var hashes = new StringBuilder();
-                foreach (string file in files)
-                    using (var stream = File.OpenRead(file))
-                        hashes.Append(BitConverter.ToString(sha.ComputeHash(stream)));
+                for (int i = 0; i < files.Count; i++)
+                {
+                    string hash;
+                    using (var stream = File.OpenRead(files[i])) hash = BitConverter.ToString(sha.ComputeHash(stream));
+                    if (verifyBundledSevenZip && i > 0 && hash.Replace("-", "") != (i == 1 ? ZipExeHash : ZipDllHash))
+                        throw new IOException("附带的 7-Zip 文件与本版本发布包不一致，请重新解压完整的便携包。");
+                    hashes.Append(hash);
+                }
                 return BitConverter.ToString(sha.ComputeHash(Encoding.ASCII.GetBytes(hashes.ToString())))
                     .Replace("-", "").ToLowerInvariant();
             }
-        }
-
-        private static bool MatchesHash(string file, string expected)
-        {
-            using (var sha = SHA256.Create())
-            using (var input = File.OpenRead(file))
-                return BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "") == expected;
         }
 
         private static void EnsureProtectedDirectory(string path)

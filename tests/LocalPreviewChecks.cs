@@ -96,6 +96,34 @@ namespace TrackpadForceClick
             }
         }
 
+        internal static int RunLargeOffice()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "TrackpadForceClick-LargeOffice-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            string document = Path.Combine(root, "large.docx");
+            string workbook = Path.Combine(root, "large.xlsx");
+            try
+            {
+                WriteLargeOffice(document, workbook);
+                var word = LocalPreviewContent.ReadOffice(document, CancellationToken.None);
+                Check(word.Kind == LocalPreviewKind.Office && !string.IsNullOrEmpty(word.Text) &&
+                    word.Text.StartsWith(WordMarker, StringComparison.Ordinal) &&
+                    word.Text.Length <= 18000, "Word renders the leading excerpt when document.xml exceeds the byte budget");
+                var excel = LocalPreviewContent.ReadOffice(workbook, CancellationToken.None);
+                Check(excel.Kind == LocalPreviewKind.Office && excel.Table != null && excel.Table.Length == 60,
+                    "Excel renders the first 60 rows when the worksheet exceeds the byte budget");
+                Check(excel.Table[0].SequenceEqual(new[] { "先读到的值", "…", "行内值" }),
+                    "The shared strings budget preserves resolved and inline cells when a later index is beyond the budget");
+                return 3;
+            }
+            finally
+            {
+                File.Delete(document);
+                File.Delete(workbook);
+                Directory.Delete(root);
+            }
+        }
+
         internal static void Smoke(bool checkForeground = false)
         {
             using (var files = new Fixtures())
@@ -626,7 +654,64 @@ namespace TrackpadForceClick
             });
         }
 
+        private static void WriteLargeOffice(string document, string workbook)
+        {
+            const string sheetNs = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            const string documentNs = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+            const string relationshipNs = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+            const int longItems = 520;
+            const int sheetPreviewRows = 60;
+            string longText = new string('x', 16384);
+            WritePackage(document, "word/document.xml", "wordprocessingml.document.main", zip => {
+                using (var text = new StreamWriter(zip.CreateEntry("word/document.xml").Open()))
+                {
+                    text.Write("<w:document xmlns:w='" + documentNs + "'><w:body><w:p><w:r><w:t>" +
+                        WordMarker + "</w:t></w:r></w:p>");
+                    for (int i = 0; i < longItems; i++)
+                        text.Write("<w:p><w:r><w:t>" + longText + "</w:t></w:r></w:p>");
+                    text.Write("</w:body></w:document>");
+                }
+            });
+            WritePackage(workbook, "xl/workbook.xml", "spreadsheetml.sheet.main", zip => {
+                WritePart(zip, "xl/workbook.xml", "<workbook xmlns='" + sheetNs + "' xmlns:r='" + relationshipNs +
+                    "'><sheets><sheet name='Large' sheetId='1' r:id='rId1'/></sheets></workbook>");
+                WritePart(zip, "xl/_rels/workbook.xml.rels",
+                    "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'>" +
+                    "<Relationship Id='rId1' Type='" + relationshipNs + "/worksheet' Target='worksheets/sheet1.xml'/>" +
+                    "<Relationship Id='rId2' Type='" + relationshipNs + "/sharedStrings' Target='sharedStrings.xml'/></Relationships>");
+                using (var text = new StreamWriter(zip.CreateEntry("xl/worksheets/sheet1.xml").Open()))
+                {
+                    text.Write("<worksheet xmlns='" + sheetNs + "'><sheetData><row r='1'>" +
+                        "<c r='A1' t='s'><v>0</v></c><c r='B1' t='s'><v>" + (longItems + 1) + "</v></c>" +
+                        "<c r='C1' t='inlineStr'><is><t>行内值</t></is></c></row>");
+                    for (int row = 2; row <= sheetPreviewRows + longItems; row++)
+                    {
+                        string index = row.ToString(CultureInfo.InvariantCulture);
+                        text.Write("<row r='" + index + "'><c r='A" + index + "' t='inlineStr'><is><t>");
+                        text.Write(row <= sheetPreviewRows ? "短单元格" : longText);
+                        text.Write("</t></is></c></row>");
+                    }
+                    text.Write("</sheetData></worksheet>");
+                }
+                using (var text = new StreamWriter(zip.CreateEntry("xl/sharedStrings.xml").Open()))
+                {
+                    text.Write("<sst xmlns='" + sheetNs + "'><si><t>先读到的值</t></si>");
+                    for (int i = 0; i < longItems; i++)
+                        text.Write("<si><t>" + i + " " + longText + "</t></si>");
+                    text.Write("<si><t>预算之后的值</t></si></sst>");
+                }
+            }, "<Override PartName='/xl/worksheets/sheet1.xml' ContentType='application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml'/>" +
+               "<Override PartName='/xl/sharedStrings.xml' ContentType='application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml'/>");
+        }
+
         private static void WritePackage(string file, string main, string type, string[] parts)
+        {
+            WritePackage(file, main, type, zip => {
+                for (int i = 0; i < parts.Length; i += 2) WritePart(zip, parts[i], parts[i + 1]);
+            });
+        }
+
+        private static void WritePackage(string file, string main, string type, Action<ZipArchive> writeParts, string extraContentTypes = "")
         {
             using (var stream = File.Create(file))
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Create))
@@ -634,11 +719,11 @@ namespace TrackpadForceClick
                 WritePart(zip, "[Content_Types].xml", "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'>" +
                     "<Default Extension='rels' ContentType='application/vnd.openxmlformats-package.relationships+xml'/>" +
                     "<Default Extension='xml' ContentType='application/xml'/><Override PartName='/" + main +
-                    "' ContentType='application/vnd.openxmlformats-officedocument." + type + "+xml'/></Types>");
+                    "' ContentType='application/vnd.openxmlformats-officedocument." + type + "+xml'/>" + extraContentTypes + "</Types>");
                 WritePart(zip, "_rels/.rels", "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'>" +
                     "<Relationship Id='rId1' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument' Target='" +
                     main + "'/></Relationships>");
-                for (int i = 0; i < parts.Length; i += 2) WritePart(zip, parts[i], parts[i + 1]);
+                writeParts(zip);
             }
         }
 

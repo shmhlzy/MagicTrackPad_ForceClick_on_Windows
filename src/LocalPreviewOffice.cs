@@ -112,8 +112,7 @@ namespace TrackpadForceClick
             if (entry == null) return null;
             var text = new StringBuilder();
             int lines = 0;
-            using (XmlReader reader = OpenXml(entry, BodyLimit))
-            {
+            ReadPrefix(entry, token, reader => {
                 while (text.Length < TextLength && lines < TextLines && reader.Read())
                 {
                     token.ThrowIfCancellationRequested();
@@ -132,7 +131,7 @@ namespace TrackpadForceClick
                         lines++;
                     }
                 }
-            }
+            });
             return text.ToString().TrimEnd('\r', '\n');
         }
 
@@ -149,8 +148,7 @@ namespace TrackpadForceClick
             int columns = 0;
             var rows = new List<Cell[]>();
             var shared = new HashSet<int>();
-            using (XmlReader reader = OpenXml(sheet, BodyLimit))
-            {
+            ReadPrefix(sheet, token, reader => {
                 while (rows.Count < SheetRows && reader.Read())
                 {
                     token.ThrowIfCancellationRequested();
@@ -174,7 +172,7 @@ namespace TrackpadForceClick
                     }
                     rows.Add(cells);
                 }
-            }
+            });
             if (rows.Count == 0 || columns == 0) return null;
             var strings = ReadSharedStrings(archive.GetEntry(stringsPath), shared, token);
             var table = new string[rows.Count][];
@@ -235,10 +233,9 @@ namespace TrackpadForceClick
         {
             var values = new Dictionary<int, string>();
             if (entry == null || needed.Count == 0) return values;
-            using (XmlReader reader = OpenXml(entry, BodyLimit))
+            try
             {
-                try
-                {
+                ReadPrefix(entry, token, reader => {
                     int index = 0;
                     while (needed.Count != 0 && reader.Read())
                     {
@@ -260,9 +257,11 @@ namespace TrackpadForceClick
                         }
                         index++;
                     }
-                }
-                catch (XmlException) { /* Preserve resolved cells when the shared table exceeds its read limit. */ }
+                });
             }
+            // The optional shared table can fail after some cells have already been resolved.
+            catch (XmlException) { }
+            catch (InvalidDataException) { }
             return values;
         }
 
@@ -283,9 +282,18 @@ namespace TrackpadForceClick
             }
         }
 
-        internal static XmlReader OpenXml(ZipArchiveEntry entry, int limit)
+        private static void ReadPrefix(ZipArchiveEntry entry, CancellationToken token, Action<XmlReader> read)
         {
-            return PreviewXmlBudget.OpenReader(new PreviewPartBudget(limit).Open(entry, limit, CancellationToken.None), limit);
+            token.ThrowIfCancellationRequested();
+            var budget = new PreviewPartBudget(BodyLimit);
+            try
+            {
+                // A large part can still have a complete preview near the beginning.
+                using (XmlReader reader = PreviewXmlBudget.OpenReader(budget.OpenStream(entry.Open(), BodyLimit, token), BodyLimit))
+                    read(reader);
+            }
+            catch (InvalidDataException) { if (!budget.LimitExceeded) throw; }
+            catch (XmlException) { if (!budget.LimitExceeded) throw; }
         }
 
         private static XmlDocument ReadMetadata(ZipArchive archive, string part, CancellationToken token)

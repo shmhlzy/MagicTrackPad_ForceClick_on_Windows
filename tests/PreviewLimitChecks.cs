@@ -47,8 +47,17 @@ namespace TrackpadForceClick
                         "XML depth is checked before further nodes are built.", ref count);
                     Check(Rejected(() => new PreviewXmlBudget(4096, 2).Read(archive.GetEntry("normal.xml"), 2048, CancellationToken.None)),
                         "The XML reader stops at its node budget.", ref count);
+                    Check(Rejected(() => new PreviewXmlBudget(4096).ReadStream(archive.GetEntry("nested.xml").Open(),
+                        2048, CancellationToken.None)), "XML read from a stream uses the same depth limit.", ref count);
                 }
             }
+
+            const string xmlText = "<descriptor xmlns='urn:preview-test'><method>password</method></descriptor>";
+            var xmlStream = new MemoryStream(Encoding.UTF8.GetBytes(xmlText));
+            var parsedStream = new PreviewXmlBudget(2048).ReadStream(xmlStream, 2048, CancellationToken.None);
+            Check(parsedStream.DocumentElement.NamespaceURI == "urn:preview-test" &&
+                parsedStream.DocumentElement.InnerText == "password" && !xmlStream.CanRead,
+                "XML from a stream preserves namespaced data and releases the input.", ref count);
 
             Check(PeekImagePreviewer.WithinDecodeBudget(new Size(16000, 8000)) &&
                 !PeekImagePreviewer.WithinDecodeBudget(new Size(16000, 8001)),

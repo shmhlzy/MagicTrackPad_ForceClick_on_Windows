@@ -18,3 +18,6 @@ jobs:
       - name: Build and run checks
         shell: pwsh
         run: .\build.ps1 -Tests
+      - name: Verify driver settings rollback
+        shell: pwsh
+        run: .\obj\TrackpadForceClick.Checks.exe --driver-write-fixture

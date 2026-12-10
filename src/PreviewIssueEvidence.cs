@@ -59,6 +59,7 @@ namespace TrackpadForceClick
                 }
             }
             catch (IOException) { }
+            catch (InvalidDataException) { }
             catch (UnauthorizedAccessException) { }
             catch (ArgumentException) { }
             catch (NotSupportedException) { }
@@ -231,7 +232,7 @@ namespace TrackpadForceClick
                 finally { Marshal.FreeCoTaskMem(length); }
                 token.ThrowIfCancellationRequested();
                 int major = LittleEndian16(data, 0), minor = LittleEndian16(data, 2);
-                return minor == 4 && major == 4 ? HasAgilePassword(data) :
+                return minor == 4 && major == 4 ? HasAgilePassword(data, token) :
                     minor == 2 && major >= 2 && major <= 4 && HasStandardPassword(data);
             }
             finally
@@ -243,15 +244,11 @@ namespace TrackpadForceClick
             }
         }
 
-        private static bool HasAgilePassword(byte[] data)
+        private static bool HasAgilePassword(byte[] data, CancellationToken token)
         {
             if (LittleEndian32(data, 4) != 0x40) return false;
-            var xml = new XmlDocument { XmlResolver = null };
-            using (var stream = new MemoryStream(data, 8, data.Length - 8, false))
-            using (var reader = XmlReader.Create(stream, new XmlReaderSettings {
-                DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = OfficeMetadataLimit
-            }))
-                xml.Load(reader);
+            var xml = new PreviewXmlBudget(OfficeMetadataLimit).ReadStream(
+                new MemoryStream(data, 8, data.Length - 8, false), OfficeMetadataLimit, token);
             if (xml.DocumentElement == null || xml.DocumentElement.LocalName != "encryption" ||
                 xml.DocumentElement.NamespaceURI != EncryptionNamespace) return false;
             XmlNodeList encryptors = xml.GetElementsByTagName("keyEncryptor", EncryptionNamespace);

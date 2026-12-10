@@ -62,7 +62,9 @@ namespace TrackpadForceClick
         internal static Process Start(string command, string nonce)
         {
             int parent = OwnPid();
-            return Process.Start(new ProcessStartInfo(ProcessImage(parent))
+            string image = ProcessImage(parent);
+            if (string.IsNullOrEmpty(image)) throw new IOException("无法确定提权助手的程序路径。");
+            return Process.Start(new ProcessStartInfo(image)
             {
                 Arguments = command + " " + parent.ToString(CultureInfo.InvariantCulture) + " " + nonce,
                 WorkingDirectory = Environment.SystemDirectory,
