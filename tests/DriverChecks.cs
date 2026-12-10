@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using Microsoft.Win32;
 
 namespace TrackpadForceClick
@@ -150,9 +151,15 @@ namespace TrackpadForceClick
                             { DriverSetting.InvertMovement, 1 }, { DriverSetting.StopPressure, -1 }, { DriverSetting.StopSize, 7 }
                         };
                         var errors = new List<string>();
-                        Expect(DriverSettingsStore.WriteService(fixture, "MockDriver", "Test", changes, errors) && errors.Count == 0,
-                            "Driver writer applies changes to an isolated registry fixture.");
-                        Expect(DriverSettingsStore.WriteService(fixture, "MockDriver", "Test", changes, errors), "A repeated write is accepted.");
+                        bool usb, bluetooth;
+                        DriverSettingsStore.WriteServices(fixture, "MockDriver", "MissingDriver", changes, errors, out usb, out bluetooth);
+                        Expect(usb && !bluetooth && errors.Count == 0,
+                            "Driver writer applies settings when only one transport is registered.");
+                        using (fixture.CreateSubKey("MockBluetooth")) { }
+                        DriverSettingsStore.WriteServices(fixture, "MockDriver", "MockBluetooth", changes, errors, out usb, out bluetooth);
+                        Expect(usb && bluetooth && errors.Count == 0, "Both registered services commit the same changes.");
+                        using (var parameters = fixture.OpenSubKey(@"MockBluetooth\Parameters"))
+                            Expect(object.Equals(parameters.GetValue("StopSize"), 7), "The other transport stores the same setting.");
                         using (var parameters = fixture.OpenSubKey(@"MockDriver\Parameters"))
                         {
                             foreach (var change in changes)
@@ -164,15 +171,32 @@ namespace TrackpadForceClick
                                 object.Equals(parameters.GetValue("FeedbackRelease"), 0x1234) &&
                                 object.Equals(parameters.GetValue("OtherSetting"), "custom"), "Unedited and custom values are preserved.");
                         }
-                        Expect(!DriverSettingsStore.WriteService(fixture, "MissingDriver", "Test", changes, errors),
-                            "Writes skip an absent service.");
                         Expect(Array.IndexOf(fixture.GetSubKeyNames(), "MissingDriver") < 0,
                             "No missing service is created.");
+                        var interrupted = new InterruptedWrites {
+                            { DriverSetting.StopSize, 8 }, { DriverSetting.AllowNonAdminAccess, 1 }
+                        };
+                        DriverSettingsStore.WriteServices(fixture, "MockDriver", "MockBluetooth", interrupted, errors, out usb, out bluetooth);
+                        using (var parameters = fixture.OpenSubKey(@"MockDriver\Parameters"))
+                            Expect(!usb && !bluetooth && errors.Count == 1 &&
+                                object.Equals(parameters.GetValue("StopSize"), 7) && parameters.GetValue("AllowNonAdminAccess") == null,
+                                "An error on the second transport restores old values and removes newly written values on the first.");
                     }
                 }
                 finally { user.DeleteSubKeyTree(fixturePath, false); }
             }
             Console.WriteLine("Driver settings registry fixture passed. No active driver configuration was used.");
+        }
+
+        private sealed class InterruptedWrites : Dictionary<DriverSetting, int>, IEnumerable<KeyValuePair<DriverSetting, int>>
+        {
+            private int passes;
+
+            IEnumerator<KeyValuePair<DriverSetting, int>> IEnumerable<KeyValuePair<DriverSetting, int>>.GetEnumerator()
+            {
+                if (++passes == 2) throw new IOException("Simulated second transport write failure.");
+                return GetEnumerator();
+            }
         }
 
         private static void PrintSettings(string label, DriverSettings settings)

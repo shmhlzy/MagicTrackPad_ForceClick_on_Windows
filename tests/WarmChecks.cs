@@ -427,8 +427,8 @@ namespace TrackpadForceClick
             int preflightDone=0;
             SelectionIssue firstIssue=SelectionIssue.None;
             var preflight=Stopwatch.StartNew();
-            prep.Resolve(target,delegate(string observed,SelectionIssue issue,string err){
-                firstIssue=issue; Interlocked.Exchange(ref preflightDone,1);
+            prep.Resolve(target,delegate(SelectionResult result){
+                firstIssue=result.Issue; Interlocked.Exchange(ref preflightDone,1);
             });
             Wait(delegate{return Volatile.Read(ref preflightDone)!=0;},2800,"Selection STA did not finish empty-selection preflight");
             Console.WriteLine("Empty-selection preflight: {0}, {1}ms; foreground/point unchanged={2}",firstIssue,preflight.ElapsedMilliseconds,ShellSelection.SameSource(target));

@@ -221,10 +221,10 @@ namespace TrackpadForceClick
             if (add) registerManual();
             if (remove) removeManual();
             try { applyLogonAndPreference(); }
-            catch
+            catch (Exception failure)
             {
-                if (add) removeManual();
-                if (remove) registerManual();
+                if (add) TryRestore(failure, removeManual);
+                if (remove) TryRestore(failure, registerManual);
                 throw;
             }
         }
@@ -240,15 +240,23 @@ namespace TrackpadForceClick
                 if (prior == LoginStartupMode.Elevated && desired != LoginStartupMode.Elevated)
                     removeTask();
             }
-            catch
+            catch (Exception failure)
             {
-                try
-                {
-                    if (didRegister) removeTask();
-                }
-                finally { restoreSettings(); }
+                if (didRegister) TryRestore(failure, removeTask, restoreSettings);
+                else TryRestore(failure, restoreSettings);
                 throw;
             }
+        }
+
+        private static void TryRestore(Exception failure, params Action[] restore)
+        {
+            var failures = new System.Collections.Generic.List<Exception> { failure };
+            foreach (Action action in restore)
+            {
+                try { action(); }
+                catch (Exception rollback) { failures.Add(rollback); }
+            }
+            if (failures.Count > 1) throw new AggregateException("更新启动设置失败，部分设置恢复失败。", failures);
         }
 
         private struct RegistryValue

@@ -20,18 +20,16 @@ namespace TrackpadForceClick
         private readonly PowerPointPackage package;
         private readonly string slidePart, layoutPart, masterPart;
         private readonly XmlElement slide, layout, master, theme;
-        private readonly double pixelScale;
         private readonly Stopwatch elapsed = Stopwatch.StartNew();
         private readonly Dictionary<string, BitmapSource> images = new Dictionary<string, BitmapSource>(StringComparer.Ordinal);
-        private int shapes, imageBytes;
+        private int shapes;
         private bool painted, partial;
 
-        private PowerPointDrawing(PowerPointPackage package, string slidePart, XmlElement slide, double scale)
+        private PowerPointDrawing(PowerPointPackage package, string slidePart, XmlElement slide)
         {
             this.package = package;
             this.slidePart = slidePart;
             this.slide = slide;
-            pixelScale = scale;
             layoutPart = package.Target(slidePart, "slideLayout");
             masterPart = package.Target(layoutPart, "slideMaster");
             layout = package.Read(layoutPart, optional: true);
@@ -49,7 +47,7 @@ namespace TrackpadForceClick
                 Math.Max(1, Math.Min(PixelLimit, maxPixels.Height)) / height);
             int pixelWidth = Math.Max(1, Math.Min(PixelLimit, (int)Math.Round(width * scale)));
             int pixelHeight = Math.Max(1, Math.Min(PixelLimit, (int)Math.Round(height * scale)));
-            var renderer = new PowerPointDrawing(package, slidePart, slide, scale);
+            var renderer = new PowerPointDrawing(package, slidePart, slide);
             var visual = new DrawingVisual();
             var bounds = new Rect(0, 0, width, height);
             using (DrawingContext draw = visual.RenderOpen())

@@ -70,7 +70,10 @@ namespace TrackpadForceClick
             }
             return null;
 #else
-            return BundledSevenZipPath();
+            string executable = BundledSevenZipPath();
+            if (executable != null && LoginStartup.IsAdministrator &&
+                !ElevatedLoginTask.IsTrustedArchiveRuntime(typeof(LocalPreviewSevenZip).Assembly.Location)) return null;
+            return executable;
 #endif
         }
 
@@ -85,19 +88,21 @@ namespace TrackpadForceClick
 
             var entries = new List<Entry>();
             bool complete;
+            // The technical listing preserves names outside the Windows ANSI code page.
+            bool prefersSevenZip = extension.Equals(".7z", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".rar", StringComparison.OrdinalIgnoreCase);
+            string sevenZip = prefersSevenZip ? SevenZipPath() : null;
             string tar = SystemTarPath();
-            if (tar == null) complete = ReadWithSevenZip(path, entries, token);
+            Func<bool> viaSevenZip = () => ReadWithSevenZip(path, entries, token, sevenZip);
+            if (tar == null) complete = viaSevenZip();
             else
             {
-                try
-                {
-                    complete = RunListing(tar, "-tvf " + Preview.QuoteItemPath(path) + " --numeric-owner",
+                Func<bool> viaTar = delegate {
+                    entries.Clear();
+                    return RunListing(tar, "-tvf " + Preview.QuoteItemPath(path) + " --numeric-owner",
                         Encoding.GetEncoding((int)GetACP()), path, false, token, line => AddTarEntry(line, entries));
-                }
-                catch (LocalPreviewReadException) { throw; }
-                catch (IOException) { complete = ReadWithSevenZip(path, entries, token); }
-                catch (InvalidDataException) { complete = ReadWithSevenZip(path, entries, token); }
-                catch (Win32Exception) { complete = ReadWithSevenZip(path, entries, token); }
+                };
+                complete = sevenZip != null ? ReadWithFallback(viaSevenZip, viaTar) : ReadWithFallback(viaTar, viaSevenZip);
             }
 
             foreach (Entry entry in entries)
@@ -108,6 +113,15 @@ namespace TrackpadForceClick
                 if (name != "." && name.Length != 0) addEntry(name, entry.Directory, entry.Directory ? 0 : entry.Size);
             }
             return complete;
+        }
+
+        private static bool ReadWithFallback(Func<bool> primary, Func<bool> fallback)
+        {
+            try { return primary(); }
+            catch (LocalPreviewReadException) { throw; }
+            catch (IOException) { return fallback(); }
+            catch (InvalidDataException) { return fallback(); }
+            catch (Win32Exception) { return fallback(); }
         }
 
         private static bool HasEncryptedRar4Headers(string path)
@@ -188,10 +202,10 @@ namespace TrackpadForceClick
             return Add(entries, new Entry { Path = path, Directory = kind == 'd', Size = size });
         }
 
-        private static bool ReadWithSevenZip(string path, List<Entry> entries, CancellationToken token)
+        private static bool ReadWithSevenZip(string path, List<Entry> entries, CancellationToken token, string executable = null)
         {
             token.ThrowIfCancellationRequested();
-            string executable = SevenZipPath();
+            executable = executable ?? SevenZipPath();
             if (executable == null) throw new InvalidDataException("系统无法读取此压缩包目录。");
 
             // The Windows tar build uses its ANSI code page for filenames.
@@ -279,10 +293,11 @@ namespace TrackpadForceClick
                 using (deadline.Token.Register(delegate { Stop(process); }))
                 {
                     deadline.CancelAfter(TimeoutMs);
+                    Task<string> errors = null;
                     try
                     {
                         process.StandardInput.Close();
-                        var errors = ReadDiagnosticsAsync(process.StandardError);
+                        errors = ReadDiagnosticsAsync(process.StandardError);
                         bool sawPrompt = false;
                         bool sawListing = false;
                         bool complete = ReadLines(process.StandardOutput, delegate (string line)
@@ -296,7 +311,10 @@ namespace TrackpadForceClick
                             return readLine(line);
                         }, deadline.Token);
                         if (!complete) Stop(process);
-                        process.WaitForExit();
+                        if (!process.WaitForExit(TimeoutMs)) throw new TimeoutException("压缩包目录读取程序未退出。");
+                        Task untilDeadline = Task.Delay(Timeout.Infinite, deadline.Token);
+                        if (Task.WhenAny(errors, untilDeadline).GetAwaiter().GetResult() != errors)
+                            deadline.Token.ThrowIfCancellationRequested();
                         string diagnostic = errors.GetAwaiter().GetResult();
                         deadline.Token.ThrowIfCancellationRequested();
                         if (complete && process.ExitCode != 0)
@@ -313,7 +331,20 @@ namespace TrackpadForceClick
                         if (deadline.IsCancellationRequested) throw new TimeoutException("压缩包目录读取超时。", ex);
                         throw;
                     }
-                    finally { Stop(process); }
+                    finally
+                    {
+                        Stop(process);
+                        if (errors != null)
+                        {
+                            try
+                            {
+                                if (!errors.Wait(1000))
+                                    errors.ContinueWith(failed => Debug.WriteLine(failed.Exception),
+                                        CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                            }
+                            catch (AggregateException ex) { Debug.WriteLine(ex); }
+                        }
+                    }
                 }
             }
         }

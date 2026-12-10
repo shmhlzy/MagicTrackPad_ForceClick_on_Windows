@@ -147,19 +147,19 @@ namespace TrackpadForceClick
             if (string.IsNullOrEmpty(path) || pixelSize < 1) return null;
             var limit = new Size(pixelSize, pixelSize);
             if (IsRaw(path))
-                return DecodeRawJpeg(path, limit) ?? DecodeWic(path, limit, true, true);
+                return DecodeRawJpeg(path, limit) ?? DecodeWic(path, limit, true);
             string extension = Path.GetExtension(path);
             if (!EmbeddedThumbnailExtensions.Contains(extension) && !OptionalWicExtensions.Contains(extension)) return null;
             // Cache misses can use an embedded thumbnail. Avoid decoding a
             // smaller version of the full raster just ahead of the sharp one.
-            return DecodeWic(path, limit, true, false);
+            return DecodeWic(path, limit, true);
         }
 
         internal static BitmapSource Decode(string path, Size maxPixels)
         {
             if (!Supports(path) || maxPixels.Width < 1 || maxPixels.Height < 1) return null;
             bool raw = IsRaw(path);
-            var image = DecodeWic(path, maxPixels, false, raw);
+            var image = DecodeWic(path, maxPixels, false);
             if (image != null) return image;
             if (raw) return DecodeRawJpeg(path, maxPixels);
             return string.Equals(Path.GetExtension(path), ".ico", StringComparison.OrdinalIgnoreCase)
@@ -213,7 +213,12 @@ namespace TrackpadForceClick
             catch (COMException) { return null; }
         }
 
-        private static BitmapSource DecodeWic(string path, Size maxPixels, bool thumbnail, bool raw)
+        internal static bool WithinDecodeBudget(Size size)
+        {
+            return size.Width > 0 && size.Height > 0 && (long)size.Width * size.Height <= 128000000;
+        }
+
+        private static BitmapSource DecodeWic(string path, Size maxPixels, bool thumbnail)
         {
             try
             {
@@ -223,6 +228,7 @@ namespace TrackpadForceClick
                     if (decoder.Frames.Count == 0) return null;
                     var frame = decoder.Frames[0];
                     var rawSize = new Size(frame.PixelWidth, frame.PixelHeight);
+                    if (!WithinDecodeBudget(rawSize)) return null;
                     int orientation = GetOrientation(frame);
                     if (thumbnail)
                     {
@@ -232,7 +238,6 @@ namespace TrackpadForceClick
                     }
                     // The file's encoded dimensions precede EXIF rotation.
                     if (orientation >= 5) maxPixels = new Size(maxPixels.Height, maxPixels.Width);
-                    if (raw && (long)rawSize.Width * rawSize.Height > 128000000) return null;
                     return DecodeAtSize(stream, rawSize, maxPixels, orientation);
                 }
             }
@@ -266,8 +271,9 @@ namespace TrackpadForceClick
         private static BitmapSource ReadEmbeddedThumbnail(BitmapFrame frame, Size fullSize, Size limit)
         {
             BitmapSource source = frame.Thumbnail;
-            if (source == null || source.PixelWidth < 1 || source.PixelHeight < 1) return null;
+            if (source == null) return null;
             var rawSize = new Size(source.PixelWidth, source.PixelHeight);
+            if (!WithinDecodeBudget(rawSize)) return null;
             double relativeAspect = (double)rawSize.Width * fullSize.Height / ((double)rawSize.Height * fullSize.Width);
             if (relativeAspect < 0.95 || relativeAspect > 1.05) return null;
             return CacheAtSize(source, rawSize, limit);

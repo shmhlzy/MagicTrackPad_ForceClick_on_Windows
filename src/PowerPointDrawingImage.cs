@@ -4,8 +4,6 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using Gdi = System.Drawing;
-using GdiImaging = System.Drawing.Imaging;
 using Xml = TrackpadForceClick.PowerPointPackage;
 
 namespace TrackpadForceClick
@@ -13,7 +11,7 @@ namespace TrackpadForceClick
     internal sealed partial class PowerPointDrawing
     {
         private const int SingleImageLimit = 24 * 1024 * 1024;
-        private const int TotalImageLimit = 48 * 1024 * 1024;
+        private readonly PreviewPartBudget imageParts = new PreviewPartBudget(48 * 1024 * 1024);
         private const string DrawingRelationship = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         private const string StrictDrawingRelationship = "http://purl.oclc.org/ooxml/officeDocument/relationships";
 
@@ -24,7 +22,7 @@ namespace TrackpadForceClick
             string id = blip == null ? null : blip.GetAttribute("embed", DrawingRelationship);
             if (string.IsNullOrEmpty(id) && blip != null) id = blip.GetAttribute("embed", StrictDrawingRelationship);
             string target = string.IsNullOrEmpty(id) ? null : package.Target(part, "image", id);
-            BitmapSource source = ReadImage(target, bounds);
+            BitmapSource source = ReadImage(target);
             if (source == null) { partial = true; return false; }
             var src = Xml.Child(fill, "srcRect");
             int x = (int)Math.Round(source.PixelWidth * Ratio(src, "l", 0));
@@ -45,36 +43,21 @@ namespace TrackpadForceClick
             return true;
         }
 
-        private BitmapSource ReadImage(string part, Rect bounds)
+        private BitmapSource ReadImage(string part)
         {
             if (part == null) return null;
             BitmapSource source;
             if (images.TryGetValue(part, out source)) return source;
             var entry = package.Entry(part);
-            if (entry == null || entry.Length < 1 || entry.Length > SingleImageLimit || entry.Length > TotalImageLimit - imageBytes)
-                return null;
-            imageBytes += (int)entry.Length;
-            byte[] data = new byte[(int)entry.Length];
+            if (entry == null || entry.Length < 1) return null;
+            string format = Path.GetExtension(part).ToLowerInvariant();
+            // Leave unsupported vector pictures to the presentation's saved thumbnail.
+            if (format == ".emf" || format == ".wmf" || format == ".emz" || format == ".wmz") return null;
             source = null;
             try
             {
-                using (Stream file = entry.Open())
-                {
-                    int offset = 0;
-                    while (offset < data.Length)
-                    {
-                        package.Token.ThrowIfCancellationRequested();
-                        int count = file.Read(data, offset, Math.Min(16384, data.Length - offset));
-                        if (count == 0) return null;
-                        offset += count;
-                    }
-                }
-                using (var stream = new MemoryStream(data, false))
-                {
-                    string format = Path.GetExtension(part).ToLowerInvariant();
-                    source = format == ".emf" || format == ".wmf"
-                        ? DrawMetafile(stream, bounds) : DecodeBitmap(stream);
-                }
+                using (var stream = imageParts.ReadBytes(entry, SingleImageLimit, package.Token))
+                    source = DecodeBitmap(stream);
             }
             catch (IOException) { }
             catch (InvalidDataException) { }
@@ -84,37 +67,6 @@ namespace TrackpadForceClick
             catch (ExternalException) { }
             images[part] = source;
             return source;
-        }
-
-        private BitmapSource DrawMetafile(Stream stream, Rect bounds)
-        {
-            package.Token.ThrowIfCancellationRequested();
-            double scale = Math.Min(pixelScale, PixelLimit / Math.Max(bounds.Width, bounds.Height));
-            int width = Math.Max(1, (int)Math.Round(bounds.Width * scale));
-            int height = Math.Max(1, (int)Math.Round(bounds.Height * scale));
-            using (var source = new GdiImaging.Metafile(stream))
-            using (var raster = new Gdi.Bitmap(width, height, GdiImaging.PixelFormat.Format32bppPArgb))
-            {
-                using (var graphics = Gdi.Graphics.FromImage(raster))
-                {
-                    graphics.Clear(Gdi.Color.Transparent);
-                    graphics.PageUnit = Gdi.GraphicsUnit.Pixel;
-                    graphics.DrawImage(source, new Gdi.Rectangle(0, 0, width, height));
-                }
-                int stride = width * 4;
-                var bytes = new byte[stride * height];
-                GdiImaging.BitmapData pixels = raster.LockBits(new Gdi.Rectangle(0, 0, width, height),
-                    GdiImaging.ImageLockMode.ReadOnly, GdiImaging.PixelFormat.Format32bppPArgb);
-                try
-                {
-                    for (int row = 0; row < height; row++)
-                        Marshal.Copy(IntPtr.Add(pixels.Scan0, row * pixels.Stride), bytes, row * stride, stride);
-                }
-                finally { raster.UnlockBits(pixels); }
-                var view = BitmapSource.Create(width, height, 96, 96, PixelFormats.Pbgra32, null, bytes, stride);
-                view.Freeze();
-                return view;
-            }
         }
 
         private static BitmapSource DecodeBitmap(MemoryStream stream)

@@ -15,9 +15,9 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Trackpad ForceClick")]
 [assembly: AssemblyProduct("Trackpad ForceClick")]
 [assembly: AssemblyDescription("妙控板两段压感、文件预览与驱动设置")]
-[assembly: AssemblyVersion("2.1.2.0")]
-[assembly: AssemblyFileVersion("2.1.2.0")]
-[assembly: AssemblyInformationalVersion("2.1.2")]
+[assembly: AssemblyVersion("2.1.3.0")]
+[assembly: AssemblyFileVersion("2.1.3.0")]
+[assembly: AssemblyInformationalVersion("2.1.3")]
 
 namespace TrackpadForceClick
 {
@@ -519,7 +519,10 @@ namespace TrackpadForceClick
             startup.Enabled = startAsAdministrator.Enabled = false;
             try
             {
-                await LoginStartup.ApplyAsync(appliedStartup, desired, Application.ExecutablePath);
+                var change = LoginStartup.ApplyAsync(appliedStartup, desired, Application.ExecutablePath);
+                if (await System.Threading.Tasks.Task.WhenAny(change, System.Threading.Tasks.Task.Delay(20000)) != change &&
+                    !IsDisposed && !Disposing) Report("Windows 仍在更新启动设置，预览功能可以继续使用。");
+                await change;
                 appliedStartup = desired;
                 Report("启动设置已更新，下次启动时生效。");
             }

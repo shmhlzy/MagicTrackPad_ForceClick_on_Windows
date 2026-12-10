@@ -52,6 +52,7 @@ namespace TrackpadForceClick
             string query = path.TrimEnd('\\', '/');
             if ((query.Length == 2 && query[1] == ':') || (query.Length == 6 && prefixLength == 4 && query[5] == ':'))
                 return ReadVolumeRoot(path);
+            if (IsShareRoot(query)) return ReadShareRoot(query);
 
             FindData data;
             using (var find = FindFirstFile(query, out data))
@@ -123,6 +124,35 @@ namespace TrackpadForceClick
             return FromMetadata(state, data.Attributes, 0, data.LastWriteLow, data.LastWriteHigh);
         }
 
+        internal static bool IsShareRoot(string path)
+        {
+            path = path.TrimEnd('\\', '/');
+            int start;
+            if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) start = 8;
+            else if (path.StartsWith(@"\\", StringComparison.Ordinal) &&
+                !path.StartsWith(@"\\?\", StringComparison.Ordinal) && !path.StartsWith(@"\\.\", StringComparison.Ordinal)) start = 2;
+            else return false;
+            int separator = path.IndexOf('\\', start);
+            return separator > start && separator < path.Length - 1 && path.IndexOfAny(new[] { '\\', '/' }, separator + 1) < 0;
+        }
+
+        private static PreviewFileAvailability ReadShareRoot(string path)
+        {
+            // FindFirstFile and GetFileAttributesEx cannot stat a share root by name.
+            const uint readAttributes = 0x80, shareReadWriteDelete = 7, openExisting = 3;
+            const uint directoryMetadata = 0x02000000 | 0x00200000 | 0x00100000;
+            using (var file = CreateFile(path + "\\", readAttributes, shareReadWriteDelete, IntPtr.Zero,
+                openExisting, directoryMetadata, IntPtr.Zero))
+            {
+                BasicFileData data;
+                if (file.IsInvalid || !GetFileInformationByHandleEx(file, 0, out data, (uint)Marshal.SizeOf(typeof(BasicFileData))))
+                    return Indeterminate;
+                CloudAvailability state = (data.Attributes & FileAttributes.ReparsePoint) != 0
+                    ? CloudAvailability.Unknown : Classify(data.Attributes, 0, 0);
+                return FromMetadata(state, data.Attributes, 0, unchecked((uint)data.LastWrite), (uint)(data.LastWrite >> 32));
+            }
+        }
+
         private static PreviewFileAvailability FromMetadata(CloudAvailability state, FileAttributes attributes,
             long length, uint lastWriteLow, uint lastWriteHigh, bool isCloudPlaceholder = false)
         {
@@ -177,6 +207,13 @@ namespace TrackpadForceClick
             internal uint SizeHigh, SizeLow;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BasicFileData
+        {
+            internal long Creation, LastAccess, LastWrite, Change;
+            internal FileAttributes Attributes;
+        }
+
         private sealed class FindHandle : SafeHandleZeroOrMinusOneIsInvalid
         {
             private FindHandle() : base(true) { }
@@ -192,6 +229,8 @@ namespace TrackpadForceClick
         [DllImport("kernel32.dll", EntryPoint = "CreateFileW", ExactSpelling = true, CharSet = CharSet.Unicode)]
         private static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security,
             uint disposition, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out BasicFileData data, uint size);
         [DllImport("cldapi.dll", ExactSpelling = true)]
         private static extern uint CfGetPlaceholderStateFromAttributeTag(FileAttributes attributes, uint reparseTag);
         [DllImport("cldapi.dll", ExactSpelling = true)]

@@ -285,15 +285,7 @@ namespace TrackpadForceClick
 
         internal static XmlReader OpenXml(ZipArchiveEntry entry, int limit)
         {
-            Stream input = entry.Open();
-            try
-            {
-                return XmlReader.Create(input, new XmlReaderSettings {
-                    DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = limit,
-                    CloseInput = true
-                });
-            }
-            catch { input.Dispose(); throw; }
+            return PreviewXmlBudget.OpenReader(new PreviewPartBudget(limit).Open(entry, limit, CancellationToken.None), limit);
         }
 
         private static XmlDocument ReadMetadata(ZipArchive archive, string part, CancellationToken token)
@@ -301,13 +293,7 @@ namespace TrackpadForceClick
             token.ThrowIfCancellationRequested();
             ZipArchiveEntry entry = archive.GetEntry(part);
             if (entry == null) return null;
-            if (entry.Length > MetadataLimit) throw new InvalidDataException("Office 索引超出预览大小限制。");
-            using (XmlReader reader = OpenXml(entry, MetadataLimit))
-            {
-                var document = new XmlDocument { XmlResolver = null };
-                document.Load(reader);
-                return document;
-            }
+            return new PreviewXmlBudget(MetadataLimit).Read(entry, MetadataLimit, token);
         }
 
         internal static string RelationshipsPath(string part)

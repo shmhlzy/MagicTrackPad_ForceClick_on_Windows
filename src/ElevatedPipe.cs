@@ -7,6 +7,8 @@ using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
 namespace TrackpadForceClick
@@ -68,10 +70,16 @@ namespace TrackpadForceClick
             });
         }
 
-        internal static void Accept(NamedPipeServerStream server, IAsyncResult pending, Process child, byte ready)
+        internal static Task WaitForConnection(NamedPipeServerStream server)
         {
-            if (child == null || !Haptics.WaitIo(pending, 12000)) throw new IOException("助手未连接。");
-            server.EndWaitForConnection(pending);
+            Task pending = Task.Factory.FromAsync(server.BeginWaitForConnection, server.EndWaitForConnection, null);
+            ObserveFailure(pending);
+            return pending;
+        }
+
+        internal static void Accept(NamedPipeServerStream server, Task pending, Process child, byte ready)
+        {
+            if (child == null || !Wait(pending, 12000)) throw new IOException("助手未连接。");
             uint pid;
             if (!GetNamedPipeClientProcessId(server.SafePipeHandle, out pid) || pid != (uint)child.Id)
                 throw new IOException("助手身份不匹配。");
@@ -83,10 +91,6 @@ namespace TrackpadForceClick
         {
             using (var identity = WindowsIdentity.GetCurrent())
                 if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return null;
-            string image = ProcessImage(OwnPid());
-            if (string.IsNullOrEmpty(image) || !string.Equals(ProcessImage(parent), image, StringComparison.OrdinalIgnoreCase))
-                return null;
-
             // The main process owns this pipe. Anonymous SQOS keeps the elevated
             // identity out of the parent, which is verified by PID after connect.
             var client = new NamedPipeClientStream(".", name, PipeDirection.InOut,
@@ -96,7 +100,11 @@ namespace TrackpadForceClick
                 client.Connect(7000);
                 uint pid;
                 if (GetNamedPipeServerProcessId(client.SafePipeHandle, out pid) && pid == (uint)parent)
-                    return client;
+                {
+                    string image = ProcessImage(OwnPid());
+                    if (!string.IsNullOrEmpty(image) && string.Equals(ProcessImage((int)pid), image, StringComparison.OrdinalIgnoreCase))
+                        return client;
+                }
             }
             catch { client.Dispose(); throw; }
             client.Dispose();
@@ -111,9 +119,9 @@ namespace TrackpadForceClick
             {
                 int left = timeout - (int)timer.ElapsedMilliseconds;
                 if (left <= 0) return false;
-                var result = stream.BeginRead(buffer, offset, buffer.Length - offset, null, null);
-                if (!Haptics.WaitIo(result, left)) return false;
-                int count = stream.EndRead(result);
+                Task<int> result = stream.ReadAsync(buffer, offset, buffer.Length - offset);
+                if (!Wait(result, left)) return false;
+                int count = result.GetAwaiter().GetResult();
                 if (count == 0) return false;
                 offset += count;
             }
@@ -122,10 +130,28 @@ namespace TrackpadForceClick
 
         internal static bool Write(PipeStream stream, byte[] buffer, int timeout)
         {
-            var result = stream.BeginWrite(buffer, 0, buffer.Length, null, null);
-            if (!Haptics.WaitIo(result, timeout)) return false;
-            stream.EndWrite(result);
-            return true;
+            return Wait(stream.WriteAsync(buffer, 0, buffer.Length), timeout);
+        }
+
+        private static bool Wait(Task operation, int timeout)
+        {
+            try
+            {
+                if (operation.Wait(timeout)) return true;
+            }
+            catch (AggregateException)
+            {
+                operation.GetAwaiter().GetResult();
+                throw;
+            }
+            ObserveFailure(operation);
+            return false;
+        }
+
+        private static void ObserveFailure(Task operation)
+        {
+            operation.ContinueWith(failed => Debug.WriteLine(failed.Exception), CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         }
     }
 }

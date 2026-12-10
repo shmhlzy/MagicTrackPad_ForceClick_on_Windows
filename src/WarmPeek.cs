@@ -587,29 +587,36 @@ namespace TrackpadForceClick
                 using (var self = Process.GetCurrentProcess()) mySession = self.SessionId;
                 foreach (var item in processes)
                 {
-                    if (item.SessionId != mySession) continue;
-                    var handle = OpenProcess(0x1000 | 0x100000, false, item.Id); // query-limited + synchronize
-                    bool keep = false;
                     try
                     {
-                        var image = new StringBuilder(1024);
-                        int length = image.Capacity;
-                        if (handle.IsInvalid || !QueryFullProcessImageName(handle, 0, image, ref length) ||
-                            !string.Equals(image.ToString(), exe, StringComparison.OrdinalIgnoreCase) ||
-                            !IsRunnerCommandLine(CommandLine(handle))) continue;
-                        // A medium-integrity caller can sometimes open the named event of an
-                        // elevated Peek but cannot then post WM_CLOSE to it. Use the private
-                        // launch path if we cannot guarantee the return half of the gesture.
-                        int ownLevel, peekLevel;
-                        using (var self = new SafeWaitHandle(GetCurrentProcess(), false))
+                        if (item.SessionId != mySession) continue;
+                        int candidate = item.Id;
+                        var handle = OpenProcess(0x1000 | 0x100000, false, candidate); // query-limited + synchronize
+                        bool keep = false;
+                        try
                         {
-                            if (!TryIntegrityLevel(self, out ownLevel) || !TryIntegrityLevel(handle, out peekLevel) ||
-                                ownLevel < peekLevel) continue;
+                            var image = new StringBuilder(1024);
+                            int length = image.Capacity;
+                            if (handle.IsInvalid || WaitForSingleObject(handle, 0) != 258 ||
+                                !QueryFullProcessImageName(handle, 0, image, ref length) ||
+                                !string.Equals(image.ToString(), exe, StringComparison.OrdinalIgnoreCase) ||
+                                !IsRunnerCommandLine(CommandLine(handle))) continue;
+                            // Closing a higher-integrity Peek by window message can fail.
+                            int ownLevel, peekLevel;
+                            using (var self = new SafeWaitHandle(GetCurrentProcess(), false))
+                            {
+                                if (!TryIntegrityLevel(self, out ownLevel) || !TryIntegrityLevel(handle, out peekLevel) ||
+                                    ownLevel < peekLevel) continue;
+                            }
+                            if (resident != null && WaitForSingleObject(resident, 0) == 258)
+                            { resident.Dispose(); pid = 0; return null; }
+                            if (resident != null) resident.Dispose();
+                            keep = true; resident = handle; pid = candidate;
                         }
-                        if (resident != null) { resident.Dispose(); return null; }
-                        keep = true; resident = handle; pid = item.Id;
+                        finally { if (!keep) handle.Dispose(); }
                     }
-                    finally { if (!keep) handle.Dispose(); }
+                    catch (System.ComponentModel.Win32Exception) { }
+                    catch (InvalidOperationException) { }
                 }
                 return resident;
             }

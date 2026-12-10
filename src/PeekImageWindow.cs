@@ -29,6 +29,7 @@ namespace TrackpadForceClick
         private const int SetWorkArea = 0x002f;
         private static readonly Brush ImageBackground = SolidBrush(Color.FromRgb(32, 32, 32));
         private static readonly Brush PlaceholderBackground = SolidBrush(Color.FromArgb(176, 42, 45, 48));
+        private static readonly Brush PreviewOutlineBrush = SolidBrush(Color.FromArgb(120, 120, 120, 120));
         private static PeekImageWindow active;
         private static PeekImageWindow retiring;
         private static PeekImageWindow prepared;
@@ -213,14 +214,16 @@ namespace TrackpadForceClick
                     RenderTransform = transforms
                 };
                 var cardBounds = new Rect(0, 0, card.Width, card.Height);
-                card.Clip = new RectangleGeometry(cardBounds, 8, 8);
+                var clip = new RectangleGeometry(cardBounds, 8, 8);
+                clip.Freeze();
+                card.Clip = clip;
                 previewImage = new Image { Source = image, Stretch = Stretch.Uniform };
                 previewBackground = new Border {
                     Background = image == null ? PlaceholderBackground : ImageBackground,
                     Child = previewImage
                 };
                 contentOutline = new Border {
-                    BorderBrush = new SolidColorBrush(Color.FromArgb(120, 120, 120, 120)),
+                    BorderBrush = PreviewOutlineBrush,
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(8),
                     IsHitTestVisible = false

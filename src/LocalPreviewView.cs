@@ -278,10 +278,10 @@ namespace TrackpadForceClick
                     foreground = Color.FromRgb(39, 64, 105);
                     break;
             }
-            Brush text = SystemParameters.HighContrast ? SystemColors.HighlightTextBrush : new SolidColorBrush(foreground);
+            Brush text = SystemParameters.HighContrast ? SystemColors.HighlightTextBrush : FrozenBrush(foreground);
             return new Border {
                 Name = "PreviewIssueNotice",
-                Background = SystemParameters.HighContrast ? SystemColors.HighlightBrush : new SolidColorBrush(background),
+                Background = SystemParameters.HighContrast ? SystemColors.HighlightBrush : FrozenBrush(background),
                 BorderBrush = text,
                 BorderThickness = new Thickness(3, 0, 0, 0),
                 CornerRadius = new CornerRadius(4),
@@ -293,6 +293,13 @@ namespace TrackpadForceClick
                     Foreground = text, TextWrapping = TextWrapping.Wrap
                 }
             };
+        }
+
+        private static Brush FrozenBrush(Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
         }
 
         private static void ArrangeDetails(ScrollViewer scroll, Image artwork, Grid rows)
@@ -469,14 +476,15 @@ namespace TrackpadForceClick
             return name;
         }
 
-        private static IEnumerable<ArchiveRow> WrapEntries(LocalArchiveItem[] entries)
+        private static ArchiveRow[] WrapEntries(LocalArchiveItem[] entries)
         {
-            return entries == null ? Enumerable.Empty<ArchiveRow>() : entries.Select(entry => new ArchiveRow(entry));
+            return entries == null ? new ArchiveRow[0] : entries.Select(entry => new ArchiveRow(entry)).ToArray();
         }
 
         private sealed class ArchiveRow
         {
             private readonly LocalArchiveItem entry;
+            private ArchiveRow[] children;
 
             internal ArchiveRow(LocalArchiveItem entry) { this.entry = entry; }
 
@@ -489,7 +497,10 @@ namespace TrackpadForceClick
                 }
             }
 
-            public IEnumerable<ArchiveRow> Children { get { return entry.IsFolder ? WrapEntries(entry.Children) : null; } }
+            public IEnumerable<ArchiveRow> Children
+            {
+                get { return entry.IsFolder ? children ?? (children = WrapEntries(entry.Children)) : null; }
+            }
         }
 
         private void ShowPage(LocalPreviewContent content, BitmapSource frame)

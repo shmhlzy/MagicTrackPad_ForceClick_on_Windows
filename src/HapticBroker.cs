@@ -54,7 +54,7 @@ namespace TrackpadForceClick
                     pipe = created;
                 }
 
-                IAsyncResult connect = created.BeginWaitForConnection(null, null);
+                var connect = ElevatedPipe.WaitForConnection(created);
                 using (Process child = ElevatedPipe.Start(Switch, nonce))
                     ElevatedPipe.Accept(created, connect, child, Ready);
                 lock (gate)

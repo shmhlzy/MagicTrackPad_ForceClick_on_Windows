@@ -18,6 +18,9 @@ namespace TrackpadForceClick
         private const string RuntimeFolderName = "TrackpadForceClick Login Startup";
         private const string ExecutableName = "TrackpadForceClick.exe";
         private const string ZipDirectory = @"tools\7-Zip";
+        // SHA-256 of the two original 7-Zip 26.06 x64 files in the portable package.
+        private const string ZipExeHash = "DC0493429FE28136FCB177A0E77C9875CBB3B0BFF5F2F8EEBA4DF302E98CEF76";
+        private const string ZipDllHash = "500DB9EB17F3C21B729BA41DD02ECFE1823DA05028C7E4BA129084CC74CC364E";
         private const string TrayArgument = "--tray";
         internal const string ManualArgument = "--scheduled-manual";
         private const string TaskNamespace = "http://schemas.microsoft.com/windows/2004/02/mit/task";
@@ -53,7 +56,6 @@ namespace TrackpadForceClick
                 {
                     // Publish a complete, protected payload before the scheduler can see it.
                     // An update only switches the task; a running tray can keep its old image.
-                    if (kind == ElevatedTaskKind.Manual) ValidateProgramFilesAncestors();
                     string executable = PrepareRuntime(userSid, sourceExe);
                     int flags = (previous == null ? TaskCreate : TaskUpdate) | DontAddPrincipalAce;
                     object registered = scheduler.Folder.RegisterTask(TaskName(userSid, kind), BuildTaskXml(userSid, executable, kind),
@@ -123,6 +125,24 @@ namespace TrackpadForceClick
             catch (UnauthorizedAccessException) { return false; }
             catch (IOException) { return false; }
             catch (ArgumentException) { return false; }
+        }
+
+        internal static bool IsTrustedArchiveRuntime(string executable)
+        {
+            using (var identity = WindowsIdentity.GetCurrent())
+            {
+                string userSid = identity.User.Value;
+                try
+                {
+                    string payload;
+                    if (!MatchesProtectedExecutable(executable, userSid, out payload)) return false;
+                    ValidateProtectedRuntime(userSid, payload, true, Path.GetFileName(payload));
+                    return true;
+                }
+                catch (UnauthorizedAccessException) { return false; }
+                catch (IOException) { return false; }
+                catch (ArgumentException) { return false; }
+            }
         }
 
         internal static string TaskName(string userSid, ElevatedTaskKind kind = ElevatedTaskKind.Logon)
@@ -359,11 +379,11 @@ namespace TrackpadForceClick
 
         private static string PrepareRuntime(string userSid, string sourceExe)
         {
+            ValidateProgramFilesAncestors();
             var files = RuntimeFiles(sourceExe);
             string payloadId = HashPayload(files);
             string userRoot = UserRuntimeRoot(userSid);
             string applicationRoot = Path.GetDirectoryName(userRoot);
-            RejectReparsePoint(Path.GetDirectoryName(applicationRoot));
             EnsureProtectedDirectory(applicationRoot);
             EnsureProtectedDirectory(userRoot);
             string destination = Path.Combine(userRoot, payloadId);
@@ -412,6 +432,8 @@ namespace TrackpadForceClick
                 RejectReparsePoint(file);
                 CheckProtection(File.GetAccessControl(file, AccessControlSections.Access | AccessControlSections.Owner), file);
             }
+            if (hasZip && (!MatchesHash(files[1], ZipExeHash) || !MatchesHash(files[2], ZipDllHash)))
+                throw new IOException("附带的 7-Zip 文件与本版本发布包不一致，请重新解压完整的便携包。");
             if (HashPayload(files) != payloadId)
                 throw new IOException("管理员登录启动文件与当前版本不一致。");
         }
@@ -477,6 +499,13 @@ namespace TrackpadForceClick
             }
         }
 
+        private static bool MatchesHash(string file, string expected)
+        {
+            using (var sha = SHA256.Create())
+            using (var input = File.OpenRead(file))
+                return BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "") == expected;
+        }
+
         private static void EnsureProtectedDirectory(string path)
         {
             if (!Directory.Exists(path))
@@ -528,6 +557,8 @@ namespace TrackpadForceClick
             var owner = (SecurityIdentifier)policy.GetOwner(typeof(SecurityIdentifier));
             if (!Administrators.Equals(owner) && !SystemAccount.Equals(owner))
                 throw new UnauthorizedAccessException("管理员登录启动文件的所有者不受信任：" + path);
+            if (!policy.AreAccessRulesProtected)
+                throw new UnauthorizedAccessException("管理员登录启动路径仍继承上级访问权限：" + path);
             const FileSystemRights mutableRights = FileSystemRights.WriteData | FileSystemRights.AppendData |
                 FileSystemRights.WriteExtendedAttributes | FileSystemRights.WriteAttributes | FileSystemRights.Delete |
                 FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership |

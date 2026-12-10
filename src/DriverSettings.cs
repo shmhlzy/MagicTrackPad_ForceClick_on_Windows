@@ -139,10 +139,7 @@ namespace TrackpadForceClick
             try
             {
                 using (var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
-                {
-                    usbWritten = WriteService(machine, UsbService, "USB", pending, errors);
-                    bluetoothWritten = WriteService(machine, BluetoothService, "蓝牙", pending, errors);
-                }
+                    WriteServices(machine, UsbService, BluetoothService, pending, errors, out usbWritten, out bluetoothWritten);
             }
             catch (Exception ex)
             {
@@ -192,58 +189,71 @@ namespace TrackpadForceClick
             return null;
         }
 
-        internal static bool WriteService(RegistryKey machine, string path, string label,
-            IDictionary<DriverSetting, int> changes, List<string> errors)
+        internal static void WriteServices(RegistryKey machine, string usbPath, string bluetoothPath,
+            IDictionary<DriverSetting, int> changes, List<string> errors, out bool usbWritten, out bool bluetoothWritten)
         {
-            var undo = new List<Action>();
+            usbWritten = bluetoothWritten = false;
+            var undo = new Stack<Action>();
+            RegistryKey usb = null, bluetooth = null;
+            string label = "USB";
             try
             {
-                using (var service = machine.OpenSubKey(path, true))
-                {
-                    if (service == null) return false;
-                    using (var key = service.OpenSubKey(Parameters, true) ?? service.CreateSubKey(Parameters))
-                    {
-                        try
-                        {
-                            foreach (var change in changes)
-                            {
-                                string name = change.Key.ToString();
-                                var before = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-                                if (before is int && (int)before == change.Value) continue;
-                                var kind = before == null ? RegistryValueKind.None : key.GetValueKind(name);
-                                key.SetValue(name, change.Value, RegistryValueKind.DWord);
-                                undo.Add(delegate
-                                {
-                                    if (before == null) key.DeleteValue(name, false);
-                                    else key.SetValue(name, before, kind);
-                                });
-                                if (!object.Equals(key.GetValue(name), change.Value))
-                                    throw new IOException("无法确认 " + name + " 的保存值。");
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            if (!RegistryError(ex)) throw;
-                            for (int i = undo.Count - 1; i >= 0; i--)
-                            {
-                                try { undo[i](); }
-                                catch (Exception rollback)
-                                {
-                                    if (!RegistryError(rollback)) throw;
-                                    errors.Add(label + "驱动部分设置恢复失败：" + rollback.Message);
-                                }
-                            }
-                            throw;
-                        }
-                    }
-                }
-                return true;
+                usb = OpenParameters(machine, usbPath);
+                label = "蓝牙";
+                bluetooth = OpenParameters(machine, bluetoothPath);
+                label = "USB";
+                WriteValues(usb, changes, undo);
+                label = "蓝牙";
+                WriteValues(bluetooth, changes, undo);
+                usbWritten = usb != null;
+                bluetoothWritten = bluetooth != null;
             }
             catch (Exception ex)
             {
                 if (!RegistryError(ex)) throw;
                 errors.Add("写入" + label + "驱动设置失败：" + ex.Message);
-                return false;
+                while (undo.Count != 0)
+                {
+                    try { undo.Pop()(); }
+                    catch (Exception rollback)
+                    {
+                        if (!RegistryError(rollback)) throw;
+                        errors.Add("驱动设置恢复失败：" + rollback.Message);
+                    }
+                }
+            }
+            finally
+            {
+                if (bluetooth != null) bluetooth.Dispose();
+                if (usb != null) usb.Dispose();
+            }
+        }
+
+        private static RegistryKey OpenParameters(RegistryKey machine, string path)
+        {
+            if (path == null) return null;
+            using (var service = machine.OpenSubKey(path, true))
+                return service == null ? null : service.OpenSubKey(Parameters, true) ?? service.CreateSubKey(Parameters);
+        }
+
+        private static void WriteValues(RegistryKey key, IDictionary<DriverSetting, int> changes, Stack<Action> undo)
+        {
+            if (key == null) return;
+            foreach (var change in changes)
+            {
+                string name = change.Key.ToString();
+                var before = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                if (before is int && (int)before == change.Value) continue;
+                var kind = before == null ? RegistryValueKind.None : key.GetValueKind(name);
+                key.SetValue(name, change.Value, RegistryValueKind.DWord);
+                undo.Push(delegate
+                {
+                    if (!object.Equals(key.GetValue(name), change.Value)) return;
+                    if (before == null) key.DeleteValue(name, false);
+                    else key.SetValue(name, before, kind);
+                });
+                if (!object.Equals(key.GetValue(name), change.Value))
+                    throw new IOException("无法确认 " + name + " 的保存值。");
             }
         }
 

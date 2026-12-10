@@ -128,10 +128,9 @@ namespace TrackpadForceClick
     internal sealed class PowerPointPackage
     {
         private const int XmlLimit = 4 * 1024 * 1024;
-        private const int XmlBudget = 16 * 1024 * 1024;
         private readonly ZipArchive archive;
         private readonly Dictionary<string, XmlElement> parts = new Dictionary<string, XmlElement>(StringComparer.Ordinal);
-        private int bytesRead;
+        private readonly PreviewXmlBudget xmlBudget = new PreviewXmlBudget(16 * 1024 * 1024);
         internal readonly CancellationToken Token;
 
         internal PowerPointPackage(ZipArchive archive, CancellationToken token) { this.archive = archive; Token = token; }
@@ -151,17 +150,9 @@ namespace TrackpadForceClick
             if (entry == null) return null;
             try
             {
-                if (entry.Length > XmlLimit || entry.Length > XmlBudget - bytesRead)
-                    throw new InvalidDataException("PowerPoint 首页部件超出预览限制。");
-                bytesRead += (int)entry.Length;
-                using (XmlReader reader = LocalPreviewOffice.OpenXml(entry, XmlLimit))
-                {
-                    var document = new XmlDocument { XmlResolver = null };
-                    document.Load(reader);
-                    root = document.DocumentElement;
-                    parts[part] = root;
-                    return root;
-                }
+                root = xmlBudget.Read(entry, XmlLimit, Token).DocumentElement;
+                parts[part] = root;
+                return root;
             }
             catch (InvalidDataException) { if (!optional) throw; }
             catch (IOException) { if (!optional) throw; }

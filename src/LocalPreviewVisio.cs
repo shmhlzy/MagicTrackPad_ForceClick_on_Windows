@@ -105,8 +105,8 @@ namespace TrackpadForceClick
             private readonly Dictionary<string, MasterPart> masters = new Dictionary<string, MasterPart>(StringComparer.Ordinal);
             private readonly Dictionary<XmlDocument, string> sourcePart = new Dictionary<XmlDocument, string>();
             private readonly Dictionary<string, BitmapSource> pictures = new Dictionary<string, BitmapSource>(StringComparer.Ordinal);
-            private int xmlBudget = 24 * 1024 * 1024;
-            private int nodesRemaining = 200000;
+            private readonly PreviewXmlBudget xmlBudget = new PreviewXmlBudget(24 * 1024 * 1024);
+            private readonly PreviewPartBudget imageParts = new PreviewPartBudget(32 * 1024 * 1024);
             private int pictureBudget = 12 * 1024 * 1024;
 
             internal DrawingPackage(ZipArchive archive, CancellationToken token)
@@ -270,18 +270,8 @@ namespace TrackpadForceClick
                 }
                 try
                 {
-                    using (var bytes = new MemoryStream((int)entry.Length))
-                    using (Stream input = entry.Open())
+                    using (var bytes = imageParts.ReadBytes(entry, ImageLimit, token))
                     {
-                        var buffer = new byte[8192];
-                        int count;
-                        while ((count = input.Read(buffer, 0, buffer.Length)) != 0)
-                        {
-                            token.ThrowIfCancellationRequested();
-                            if (bytes.Length + count > ImageLimit) return null;
-                            bytes.Write(buffer, 0, count);
-                        }
-                        bytes.Position = 0;
                         var decoder = BitmapDecoder.Create(bytes, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
                         if (decoder.Frames.Count == 0) return null;
                         BitmapFrame frame = decoder.Frames[0];
@@ -328,44 +318,7 @@ namespace TrackpadForceClick
                 if (string.IsNullOrEmpty(part)) return null;
                 ZipArchiveEntry entry = archive.GetEntry(part);
                 if (entry == null) return null;
-                if (entry.Length > limit || entry.Length > xmlBudget)
-                    throw new InvalidDataException("Visio 绘图超出预览大小限制。");
-                xmlBudget -= (int)entry.Length;
-                var document = new XmlDocument { XmlResolver = null };
-                XmlNode parent = document;
-                using (XmlReader reader = LocalPreviewOffice.OpenXml(entry, limit))
-                {
-                    while (reader.Read())
-                    {
-                        if ((nodesRemaining & 127) == 0) token.ThrowIfCancellationRequested();
-                        if (--nodesRemaining < 0 || reader.Depth > 96)
-                            throw new InvalidDataException("Visio 绘图结构超出预览限制。");
-                        if (reader.NodeType == XmlNodeType.Element)
-                        {
-                            XmlElement item = document.CreateElement(reader.Prefix, reader.LocalName, reader.NamespaceURI);
-                            if (reader.HasAttributes)
-                            {
-                                if (reader.AttributeCount > 128) throw new InvalidDataException("Visio 节点超出预览限制。");
-                                while (reader.MoveToNextAttribute())
-                                {
-                                    XmlAttribute attribute = document.CreateAttribute(reader.Prefix, reader.LocalName, reader.NamespaceURI);
-                                    attribute.Value = reader.Value;
-                                    item.Attributes.Append(attribute);
-                                }
-                                reader.MoveToElement();
-                            }
-                            parent.AppendChild(item);
-                            if (!reader.IsEmptyElement) parent = item;
-                        }
-                        else if (reader.NodeType == XmlNodeType.EndElement) parent = parent.ParentNode;
-                        else if (parent.NodeType == XmlNodeType.Element &&
-                            (reader.NodeType == XmlNodeType.Text || reader.NodeType == XmlNodeType.CDATA ||
-                                reader.NodeType == XmlNodeType.SignificantWhitespace ||
-                                (reader.NodeType == XmlNodeType.Whitespace && parent.LocalName == "Text")))
-                            parent.AppendChild(document.CreateTextNode(reader.Value));
-                    }
-                }
-                token.ThrowIfCancellationRequested();
+                XmlDocument document = xmlBudget.Read(entry, limit, token, "Text");
                 sourcePart[document] = part;
                 return document.DocumentElement;
             }

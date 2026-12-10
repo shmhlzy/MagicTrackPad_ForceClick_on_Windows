@@ -82,7 +82,7 @@ namespace TrackpadForceClick
             string nonce = Guid.NewGuid().ToString("N");
             using (var server = ElevatedPipe.CreateServer(PipeName(nonce), true))
             {
-                var pending = server.BeginWaitForConnection(null, null);
+                var pending = ElevatedPipe.WaitForConnection(server);
                 using (var child = ElevatedPipe.Start(command, nonce))
                     ElevatedPipe.Accept(server, pending, child, Ready);
                 if (!ElevatedPipe.Write(server, request, 1500)) throw new IOException("无法发送请求。");
@@ -198,6 +198,7 @@ namespace TrackpadForceClick
         {
             var battery = DriverDevice.ReadBattery(mode == 0 ? (bool?)null : mode == 1);
             byte[] detail = Encoding.UTF8.GetBytes(battery.Detail ?? "");
+            if (detail.Length > MaxResponse - 2) detail = Encoding.UTF8.GetBytes("电量读取的详细信息过长。");
             var message = new byte[detail.Length + 2];
             message[0] = battery.Bluetooth ? (byte)1 : (byte)0;
             message[1] = battery.Percent < 0 ? byte.MaxValue : (byte)battery.Percent;

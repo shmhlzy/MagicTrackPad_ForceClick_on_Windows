@@ -71,14 +71,18 @@ namespace TrackpadForceClick
                 var explorer = new PreviewPreparation(explorerTarget, false,
                     delegate(PreviewTarget target, System.Windows.Automation.AutomationElement item, out SelectionIssue issue) {
                         issue = SelectionIssue.None;
+                        target.Hit = new IntPtr(12345);
                         return null;
                     }, delegate { return true; });
+                SelectionResult explorerResult = null;
                 try
                 {
                     picker.Resolve(pickerTarget, delegate { pickerFinished.Set(); });
                     Verify(pickerStarted.Wait(1000), "Start the picker selection worker", ref n);
-                    explorer.Resolve(explorerTarget, delegate { explorerFinished.Set(); });
+                    explorer.Resolve(explorerTarget, result => { explorerResult = result; explorerFinished.Set(); });
                     Verify(explorerFinished.Wait(1000), "A blocked picker must not delay an Explorer preview", ref n);
+                    Verify(explorerResult.Target.Hit == new IntPtr(12345) && explorerTarget.Hit == IntPtr.Zero,
+                        "The worker returns hit metadata without changing the caller's target", ref n);
                 }
                 finally
                 {

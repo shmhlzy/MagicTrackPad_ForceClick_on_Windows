@@ -366,6 +366,7 @@ namespace TrackpadForceClick
                 checks += SlowShellChecks.Run();
                 checks += LifecycleChecks.Run();
                 checks += PeekImageChecks.Run();
+                checks += PreviewLimitChecks.Run();
                 checks += LocalPreviewChecks.Run();
                 checks += LocalPreviewChecks.RunCloudMetadata();
                 checks += PreviewDpiChecks.Run();
