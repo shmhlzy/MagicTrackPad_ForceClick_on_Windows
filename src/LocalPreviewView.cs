@@ -92,7 +92,8 @@ namespace TrackpadForceClick
                 DisplayFooter(content.Summary);
             if (!usesPages || content.Kind != displayedKind) ResetPagedView();
             if (content.PowerPoint == PowerPointPreviewState.None) previewSlide = null;
-            if (content.Word == WordPreviewState.None) previewWord = null;
+            if (content.Kind != displayedKind || content.PageImage == null ||
+                (content.Kind != LocalPreviewKind.RichDocument && content.Word == WordPreviewState.None)) ResetWordPage();
             displayedKind = content.Kind;
             switch (content.Kind)
             {
@@ -136,6 +137,7 @@ namespace TrackpadForceClick
                 DisplayFooter(message);
                 return;
             }
+            ResetWordPage();
             body.Child = Message(message);
             DisplayFooter(null);
         }
@@ -144,10 +146,17 @@ namespace TrackpadForceClick
         {
             ResetPagedView();
             previewSlide = null;
-            previewWord = null;
+            ResetWordPage();
             body.Child = null;
             SetPeekAction(null);
             DisplayFooter(null);
+        }
+
+        private void ResetWordPage()
+        {
+            if (previewWord == null) return;
+            previewWord.Clear();
+            previewWord = null;
         }
 
         internal void SetPeekAction(Action action, string label = null, bool enabled = true, string tip = null)
@@ -440,7 +449,6 @@ namespace TrackpadForceClick
                 Root.Content = page;
                 AutomationProperties.SetName(page, richDocument ? "格式化文档预览" : "Word 首页排版预览");
                 Root.SizeChanged += delegate { ResizePage(); };
-                Root.ScrollChanged += delegate { ResizePage(); };
                 copy.Click += delegate { CopyText(); };
                 var contextMenu = new ContextMenu();
                 contextMenu.Items.Add(copy);
@@ -460,8 +468,15 @@ namespace TrackpadForceClick
 
             private void ResizePage()
             {
-                double viewport = Root.ViewportWidth > 0 ? Root.ViewportWidth : Root.ActualWidth;
-                if (viewport > 24) page.Width = Math.Min(960, viewport - 24);
+                double width = Root.ActualWidth - page.Margin.Left - page.Margin.Right - SystemParameters.VerticalScrollBarWidth;
+                if (width > 0) page.Width = Math.Min(960, width);
+            }
+
+            internal void Clear()
+            {
+                page.Source = null;
+                text = null;
+                copy.IsEnabled = false;
             }
 
             private void CopyText()

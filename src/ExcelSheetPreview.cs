@@ -52,7 +52,7 @@ namespace TrackpadForceClick
                     DefaultRow = Xml.Clamp(Xml.Number(reader.GetAttribute("defaultRowHeight"), DefaultRow), 1, 300);
                     break;
                 case "col":
-                    int first = Math.Max(0, Xml.Integer(reader.GetAttribute("min"), 1) - 1);
+                    int first = Math.Max(1, Xml.Integer(reader.GetAttribute("min"), 1)) - 1;
                     int last = Math.Min(ColumnLimit, Xml.Integer(reader.GetAttribute("max")));
                     double width = IsOn(reader.GetAttribute("hidden")) ? 0 :
                         Xml.Clamp(Xml.Number(reader.GetAttribute("width"), DefaultColumn), 0, 80);
@@ -101,6 +101,7 @@ namespace TrackpadForceClick
     internal sealed class ExcelSheetPreview
     {
         private const double RowHeader = 38, ColumnHeader = 23;
+        private static readonly SemaphoreSlim Renderer = new SemaphoreSlim(1, 1);
         private readonly double[] rowEdges, columnEdges;
         private readonly ExcelPreviewRange[,] merges;
         internal readonly DrawingImage Drawing;
@@ -117,6 +118,20 @@ namespace TrackpadForceClick
         internal Size Size { get { return new Size(columnEdges[ColumnCount], rowEdges[RowCount]); } }
 
         internal static ExcelSheetPreview Draw(ExcelPreviewCell[][] rows, string[][] values, ExcelWorksheetLayout layout,
+            ExcelPreviewStyles styles, CancellationToken token)
+        {
+            try
+            {
+                return PreviewSta.Render(Renderer, "TrackpadForceClick.ExcelSheet", token,
+                    workerToken => DrawSheet(rows, values, layout, styles, workerToken));
+            }
+            catch (TimeoutException) { return null; }
+            catch (ArgumentException ex) { System.Diagnostics.Debug.WriteLine(ex); return null; }
+            catch (InvalidOperationException ex) { System.Diagnostics.Debug.WriteLine(ex); return null; }
+            catch (System.Runtime.InteropServices.COMException ex) { System.Diagnostics.Debug.WriteLine(ex); return null; }
+        }
+
+        private static ExcelSheetPreview DrawSheet(ExcelPreviewCell[][] rows, string[][] values, ExcelWorksheetLayout layout,
             ExcelPreviewStyles styles, CancellationToken token)
         {
             int rowCount = values.Length, colCount = values[0].Length;
@@ -183,7 +198,7 @@ namespace TrackpadForceClick
                         var box = Bounds(x, y, row, col, region == null ? row : region.Bottom, region == null ? col : region.Right);
                         if (box.Width < 1 || box.Height < 1) continue;
                         ExcelPreviewCell cell = rows[row] == null ? null : rows[row][col];
-                        var style = styles.At(cell == null ? 0 : cell.Style);
+                        var style = styles.At(cell == null ? layout.ColumnStyles[col] : cell.Style);
                         PaintCell(draw, box, values[row][col], cell != null && cell.Number, style, layout.GridLines ? grid : null, fonts);
                     }
                 }
@@ -274,9 +289,29 @@ namespace TrackpadForceClick
             row = Index(rowEdges, position.Y);
             column = Index(columnEdges, position.X);
             if (row < 0 || column < 0) return false;
-            var merged = merges[row, column];
-            if (merged != null) { row = merged.Top; column = merged.Left; }
+            ToMergeAnchor(ref row, ref column);
             return true;
+        }
+
+        internal bool MoveSelection(int row, int column, int dr, int dc, out int nextRow, out int nextColumn)
+        {
+            var merge = merges[row, column];
+            nextRow = merge != null && dr > 0 ? merge.Bottom : row;
+            nextColumn = merge != null && dc > 0 ? merge.Right : column;
+            for (nextRow += dr, nextColumn += dc; nextRow >= 0 && nextColumn >= 0 &&
+                nextRow < RowCount && nextColumn < ColumnCount; nextRow += dr, nextColumn += dc)
+            {
+                if (!Visible(nextRow, nextColumn)) continue;
+                ToMergeAnchor(ref nextRow, ref nextColumn);
+                return true;
+            }
+            return false;
+        }
+
+        private void ToMergeAnchor(ref int row, ref int column)
+        {
+            var merge = merges[row, column];
+            if (merge != null) { row = merge.Top; column = merge.Left; }
         }
 
         internal Rect Selection(int firstRow, int firstColumn, int lastRow, int lastColumn)

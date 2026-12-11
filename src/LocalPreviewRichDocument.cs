@@ -2,14 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Threading;
 using System.Windows;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Threading;
 using PixelSize = System.Drawing.Size;
 
 namespace TrackpadForceClick
@@ -17,6 +15,7 @@ namespace TrackpadForceClick
     internal static class LocalPreviewRichDocument
     {
         private const int FileLimit = 12 * 1024 * 1024;
+        private const int RtfOutputLimit = 512 * 1024, RtfBreakLimit = 512, RtfOutputGroupLimit = 4096;
         private static readonly Encoding ByteEncoding = Encoding.GetEncoding(28591);
         private static readonly SemaphoreSlim Renderer = new SemaphoreSlim(1, 1);
 
@@ -29,7 +28,7 @@ namespace TrackpadForceClick
             bool html = extension == ".htm" || extension == ".html";
             var archive = html ? WebArchive.ReadHtml(path, data, token) : WebArchive.Read(data, token);
             return Render(path, LocalPreviewKind.RichDocument, html ? "HTML · 格式化节选" : "网页存档 · 格式化节选", 844, 1470, limit,
-                () => WebArchiveLayout.Create(archive, token), token);
+                workerToken => WebArchiveLayout.Create(archive, workerToken), token);
         }
 
         internal static bool IsRtf(byte[] data)
@@ -40,32 +39,33 @@ namespace TrackpadForceClick
 
         internal static LocalPreviewContent ReadRtf(string path, byte[] data, LocalPreviewKind kind, PixelSize? limit, CancellationToken token)
         {
-            bool omitted;
-            byte[] passive = PassiveRtf(data, token, out omitted);
-            string summary = omitted ? "RTF · 首页（部分对象已省略）" : "RTF · 首页";
-            return Render(path, kind, summary, 816, 1056, limit, delegate {
+            bool omitted, truncated;
+            byte[] passive = PassiveRtf(data, token, out omitted, out truncated);
+            string summary = truncated ? "RTF · 首页（已截取文本与布局）" : omitted ? "RTF · 首页（部分对象已省略）" : "RTF · 首页";
+            return Render(path, kind, summary, 816, 1056, limit, delegate(CancellationToken workerToken) {
                 var flow = CreateDocument(72);
                 using (var stream = new MemoryStream(passive, false))
                     new TextRange(flow.ContentStart, flow.ContentEnd).Load(stream, DataFormats.Rtf);
-                NormalizeRtfLayout(flow);
+                NormalizeRtfLayout(flow, workerToken);
                 return flow;
             }, token);
         }
 
-        private static void NormalizeRtfLayout(DependencyObject node)
+        private static void NormalizeRtfLayout(DependencyObject node, CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
             var element = node as TextElement;
             if (element != null)
             {
-                string font = element.FontFamily.Source;
-                if (font.Length > 160 || font.IndexOfAny(new[] { '/', '\\', ':', '#', '\0' }) >= 0)
+                string font = element.FontFamily == null ? null : element.FontFamily.Source;
+                if (string.IsNullOrWhiteSpace(font) || font.Length > 160 || font.IndexOfAny(new[] { '/', '\\', ':', '#', '\0' }) >= 0)
                     element.FontFamily = OfficePreviewXml.Font("Times New Roman");
                 if (element.FontSize > 120) element.FontSize = 120;
             }
             foreach (object child in LogicalTreeHelper.GetChildren(node))
             {
                 var content = child as DependencyObject;
-                if (content != null) NormalizeRtfLayout(content);
+                if (content != null) NormalizeRtfLayout(content, token);
             }
         }
 
@@ -94,14 +94,14 @@ namespace TrackpadForceClick
 
         // Keep RichTextBox's converter on the text and styles path. Embedded
         // objects, drawing destinations and binary pictures are omitted as groups.
-        private static byte[] PassiveRtf(byte[] data, CancellationToken token, out bool omitted)
+        internal static byte[] PassiveRtf(byte[] data, CancellationToken token, out bool omitted, out bool truncated)
         {
             if (!IsRtf(data)) throw new InvalidDataException("RTF 文档头无效。");
             string source = ByteEncoding.GetString(data);
             var text = new StringBuilder(Math.Min(source.Length, 65536));
             var groups = new Stack<RtfGroup>();
-            omitted = false;
-            int groupCount = 0, nextCheck = 0;
+            omitted = truncated = false;
+            int groupCount = 0, retainedGroups = 0, breaks = 0, nextCheck = 0;
             for (int i = 0; i < source.Length;)
             {
                 if (i >= nextCheck) { token.ThrowIfCancellationRequested(); nextCheck = i + 4096; }
@@ -111,22 +111,32 @@ namespace TrackpadForceClick
                 {
                     if (groups.Count >= 96 || ++groupCount > 32000)
                         throw new InvalidDataException("RTF 文档结构超出预览上限。");
-                    groups.Push(new RtfGroup { Start = text.Length });
+                    bool skip = groups.Count != 0 && groups.Peek().Omit;
+                    if (!skip && (text.Length >= RtfOutputLimit || retainedGroups == RtfOutputGroupLimit))
+                    {
+                        truncated = true;
+                        return FinishRtf(text, groups.Count);
+                    }
+                    groups.Push(new RtfGroup { Start = text.Length, Omit = skip });
+                    if (!skip) { retainedGroups++; text.Append(c); }
+                    continue;
                 }
-                else if (c == '}')
+                if (c == '}')
                 {
                     if (groups.Count == 0) throw new InvalidDataException("RTF 文档分组无效。");
                     RtfGroup group = groups.Pop();
-                    if (group.Omit)
-                    {
-                        text.Length = group.Start;
-                        continue;
-                    }
-                    if (groups.Count == 0) { text.Append(c); return ByteEncoding.GetBytes(text.ToString()); }
+                    if (!group.Omit) text.Append(c);
+                    if (groups.Count == 0) return FinishRtf(text, 0);
+                    continue;
                 }
-                else if (c == '\\' && i < source.Length)
+                bool layoutBreak = false;
+                if (c == '\\' && i < source.Length)
                 {
-                    if (!AsciiLetter(source[i])) i++;
+                    if (!AsciiLetter(source[i]))
+                    {
+                        char symbol = source[i++];
+                        if (symbol == '\'' && i <= source.Length - 2 && HexDigit(source[i]) && HexDigit(source[i + 1])) i += 2;
+                    }
                     else
                     {
                         int wordStart = i;
@@ -143,6 +153,7 @@ namespace TrackpadForceClick
                         {
                             if (groups.Count <= 1) throw new InvalidDataException("RTF 对象分组无效。");
                             RtfGroup group = groups.Pop();
+                            if (!group.Omit) text.Length = group.Start;
                             group.Omit = true;
                             groups.Push(group);
                             omitted = true;
@@ -155,11 +166,30 @@ namespace TrackpadForceClick
                                 throw new InvalidDataException("RTF 二进制字段长度无效。");
                             i += length;
                         }
+                        layoutBreak = word == "par" || word == "line" || word == "row" || word == "nestrow" ||
+                            word == "cell" || word == "nestcell" || word == "page" || word == "sect";
                     }
+                }
+                if (groups.Peek().Omit) continue;
+                if (i - start > RtfOutputLimit - text.Length || (layoutBreak && ++breaks > RtfBreakLimit))
+                {
+                    truncated = true;
+                    return FinishRtf(text, groups.Count);
                 }
                 text.Append(source, start, i - start);
             }
             throw new InvalidDataException("RTF 文档分组未结束。");
+        }
+
+        private static byte[] FinishRtf(StringBuilder text, int openGroups)
+        {
+            text.Append('}', openGroups);
+            return ByteEncoding.GetBytes(text.ToString());
+        }
+
+        private static bool HexDigit(char c)
+        {
+            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
         }
 
         private static bool AsciiLetter(char c)
@@ -177,51 +207,39 @@ namespace TrackpadForceClick
         }
 
         internal static LocalPreviewContent Render(string path, LocalPreviewKind kind, string summary,
-            double width, double height, PixelSize? limit, Func<FlowDocument> create, CancellationToken token)
+            double width, double height, PixelSize? limit, Func<CancellationToken, FlowDocument> create, CancellationToken token)
         {
-            Renderer.Wait(token);
             try
             {
-                LocalPreviewContent content = null;
-                ExceptionDispatchInfo failure = null;
-                var worker = new Thread(delegate() {
-                    try
+                return PreviewSta.Render(Renderer, "TrackpadForceClick.FormattedDocumentPage", token, workerToken => {
+                    FlowDocument flow = create(workerToken);
+                    flow.PageWidth = width;
+                    flow.PageHeight = height;
+                    flow.ColumnWidth = width - flow.PagePadding.Left - flow.PagePadding.Right;
+                    var paginator = ((IDocumentPaginatorSource)flow).DocumentPaginator;
+                    var dynamicPaginator = paginator as DynamicDocumentPaginator;
+                    if (dynamicPaginator != null) dynamicPaginator.IsBackgroundPaginationEnabled = false;
+                    paginator.PageSize = new Size(width, height);
+                    var result = new LocalPreviewContent { Kind = kind, Title = Path.GetFileName(path), Summary = summary };
+                    if (flow.Blocks.Count != 0)
                     {
-                        token.ThrowIfCancellationRequested();
-                        FlowDocument flow = create();
-                        flow.PageWidth = width;
-                        flow.PageHeight = height;
-                        flow.ColumnWidth = width - flow.PagePadding.Left - flow.PagePadding.Right;
-                        var paginator = ((IDocumentPaginatorSource)flow).DocumentPaginator;
-                        var dynamicPaginator = paginator as DynamicDocumentPaginator;
-                        if (dynamicPaginator != null) dynamicPaginator.IsBackgroundPaginationEnabled = false;
-                        paginator.PageSize = new Size(width, height);
-                        var result = new LocalPreviewContent { Kind = kind, Title = Path.GetFileName(path), Summary = summary };
-                        if (flow.Blocks.Count != 0)
+                        workerToken.ThrowIfCancellationRequested();
+                        string text = new TextRange(flow.ContentStart, flow.ContentEnd).Text.Trim();
+                        result.Text = text.Length <= 16000 ? text : text.Substring(0, 16000);
+                        using (DocumentPage page = paginator.GetPage(0))
                         {
-                            string text = new TextRange(flow.ContentStart, flow.ContentEnd).Text.Trim();
-                            result.Text = text.Length <= 16000 ? text : text.Substring(0, 16000);
-                            using (DocumentPage page = paginator.GetPage(0))
-                            {
-                                if (page != DocumentPage.Missing && page.Visual != null)
-                                    result.PageImage = PaintPage(page.Visual, width, height, limit, token);
-                            }
+                            if (page != DocumentPage.Missing && page.Visual != null)
+                                result.PageImage = PaintPage(page.Visual, width, height, limit, workerToken);
                         }
-                        if (kind == LocalPreviewKind.Office && result.PageImage != null)
-                            result.Word = WordPreviewState.Partial;
-                        content = result;
                     }
-                    catch (Exception ex) { failure = ExceptionDispatchInfo.Capture(ex); }
-                    finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); }
-                }) { IsBackground = true, Name = "TrackpadForceClick.FormattedDocumentPage" };
-                worker.SetApartmentState(ApartmentState.STA);
-                worker.Start();
-                worker.Join();
-                if (failure != null) failure.Throw();
-                token.ThrowIfCancellationRequested();
-                return content;
+                    if (kind == LocalPreviewKind.Office && result.PageImage != null) result.Word = WordPreviewState.Partial;
+                    return result;
+                });
             }
-            finally { Renderer.Release(); }
+            catch (TimeoutException)
+            {
+                return new LocalPreviewContent { Kind = kind, Title = Path.GetFileName(path), Summary = "格式化排版超出预览时间上限" };
+            }
         }
 
         private static BitmapSource PaintPage(Visual page, double width, double height, PixelSize? limit, CancellationToken token)

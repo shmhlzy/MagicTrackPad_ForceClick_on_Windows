@@ -11,6 +11,8 @@ namespace TrackpadForceClick
 {
     internal sealed class ExcelSheetView : FrameworkElement
     {
+        private static readonly Brush SelectionFill = OfficePreviewXml.Brush(Color.FromArgb(32, 0, 112, 86));
+        private static readonly Pen SelectionBorder = CreateSelectionBorder();
         private readonly ExcelSheetPreview sheet;
         private int firstRow = -1, firstColumn, lastRow, lastColumn;
 
@@ -39,9 +41,14 @@ namespace TrackpadForceClick
             drawing.DrawImage(sheet.Drawing, new Rect(sheet.Size));
             if (firstRow < 0) return;
             var box = sheet.Selection(firstRow, firstColumn, lastRow, lastColumn);
-            var color = Color.FromRgb(0, 112, 86);
-            drawing.DrawRectangle(OfficePreviewXml.Brush(Color.FromArgb(32, color.R, color.G, color.B)),
-                new Pen(OfficePreviewXml.Brush(color), 1.5), box);
+            drawing.DrawRectangle(SelectionFill, SelectionBorder, box);
+        }
+
+        private static Pen CreateSelectionBorder()
+        {
+            var pen = new Pen(OfficePreviewXml.Brush(Color.FromRgb(0, 112, 86)), 1.5);
+            pen.Freeze();
+            return pen;
         }
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -82,13 +89,11 @@ namespace TrackpadForceClick
                 case Key.Right: dc = 1; break;
                 default: base.OnKeyDown(e); return;
             }
-            for (int r = lastRow + dr, c = lastColumn + dc; r >= 0 && c >= 0 && r < sheet.RowCount && c < sheet.ColumnCount; r += dr, c += dc)
+            int row, column;
+            if (sheet.MoveSelection(lastRow, lastColumn, dr, dc, out row, out column))
             {
-                if (!sheet.Visible(r, c)) continue;
-                UpdateSelection(r, c, (Keyboard.Modifiers & ModifierKeys.Shift) == 0);
-                var target = sheet.Selection(r, c, r, c);
-                BringIntoView(target);
-                break;
+                UpdateSelection(row, column, (Keyboard.Modifiers & ModifierKeys.Shift) == 0);
+                BringIntoView(sheet.Selection(row, column, row, column));
             }
             e.Handled = true;
         }

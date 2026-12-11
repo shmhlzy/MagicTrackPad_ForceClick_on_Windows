@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Reflection;
 using System.Windows.Media;
 using System.Xml;
 
@@ -58,6 +59,26 @@ namespace TrackpadForceClick
             if ((value.Length != 6 && value.Length != 8) ||
                 !uint.TryParse(value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out number)) return null;
             return Color.FromRgb((byte)(number >> 16), (byte)(number >> 8), (byte)number);
+        }
+
+        internal static Color? NamedColor(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value) || value.Length > 32) return null;
+            Color color;
+            return NamedColors.Values.TryGetValue(value.Trim(), out color) ? color : (Color?)null;
+        }
+
+        private static class NamedColors
+        {
+            internal static readonly Dictionary<string, Color> Values = Load();
+
+            private static Dictionary<string, Color> Load()
+            {
+                var colors = new Dictionary<string, Color>(StringComparer.OrdinalIgnoreCase);
+                foreach (PropertyInfo property in typeof(Colors).GetProperties(BindingFlags.Public | BindingFlags.Static))
+                    if (property.PropertyType == typeof(Color)) colors.Add(property.Name, (Color)property.GetValue(null, null));
+                return colors;
+            }
         }
 
         internal static SolidColorBrush Brush(Color color)

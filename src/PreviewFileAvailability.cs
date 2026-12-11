@@ -12,6 +12,7 @@ namespace TrackpadForceClick
         private const FileAttributes RecallOnOpen = (FileAttributes)0x00040000;
         private const FileAttributes RecallOnDataAccess = (FileAttributes)0x00400000;
         private const FileAttributes DataNotLocal = FileAttributes.Offline | RecallOnDataAccess;
+        private const FileAttributes RequiresRecall = DataNotLocal | RecallOnOpen;
         private const uint CloudTag = 0x9000001a;
         private const uint CloudTagVariants = 0x0000f000;
         private const uint Placeholder = 0x01;
@@ -57,6 +58,36 @@ namespace TrackpadForceClick
             FindData data;
             using (var find = FindFirstFile(query, out data))
                 if (find.IsInvalid) return Indeterminate;
+
+            return FromFindData(query, data);
+        }
+
+        internal static bool CanEnumerateDirectory(PreviewFileAvailability info)
+        {
+            return (info.Attributes & FileAttributes.Directory) != 0 && IsAvailableOnLocalDisk(info);
+        }
+
+        internal static bool CanInspectFolderSettings(string path, out bool exists)
+        {
+            FindData data;
+            using (var find = FindFirstFile(path, out data))
+            {
+                exists = !find.IsInvalid;
+                if (!exists) return Marshal.GetLastWin32Error() == 2; // ERROR_FILE_NOT_FOUND
+            }
+            if ((data.Attributes & (FileAttributes.Directory | RequiresRecall)) != 0) return false;
+            return IsAvailableOnLocalDisk(FromFindData(path, data));
+        }
+
+        private static bool IsAvailableOnLocalDisk(PreviewFileAvailability info)
+        {
+            return info.HasMetadata && info.State == CloudAvailability.Available &&
+                (info.Attributes & RequiresRecall) == 0 &&
+                ((info.Attributes & FileAttributes.ReparsePoint) == 0 || info.IsCloudPlaceholder);
+        }
+
+        private static PreviewFileAvailability FromFindData(string query, FindData data)
+        {
 
             long length = Combine(data.SizeHigh, data.SizeLow);
             uint state = 0;
@@ -220,7 +251,7 @@ namespace TrackpadForceClick
             protected override bool ReleaseHandle() { return FindClose(handle); }
         }
 
-        [DllImport("kernel32.dll", EntryPoint = "FindFirstFileW", ExactSpelling = true, CharSet = CharSet.Unicode)]
+        [DllImport("kernel32.dll", EntryPoint = "FindFirstFileW", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern FindHandle FindFirstFile(string path, out FindData data);
         [DllImport("kernel32.dll", ExactSpelling = true)]
         private static extern bool FindClose(IntPtr find);

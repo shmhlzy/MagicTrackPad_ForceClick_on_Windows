@@ -432,7 +432,7 @@ namespace TrackpadForceClick
             var input = Xml.Children(element, "tr").Take(detailed ? 32 : 6).ToList();
             if (input.Count == 0) return null;
             var grid = Xml.Children(Xml.Child(element, "tblGrid"), "gridCol").Take(16)
-                .Select(column => Math.Max(10, Twips(column, "w", 60))).ToList();
+                .Select(column => Xml.Clamp(Twips(column, "w", 60), 10, 4000)).ToList();
             if (grid.Count == 0) grid.AddRange(Enumerable.Repeat(1d, Math.Min(16, input.Max(row =>
                 Xml.Children(row, "tc").Sum(cell => ColumnSpan(cell))))));
             if (grid.Count == 0) return null;
@@ -542,7 +542,8 @@ namespace TrackpadForceClick
                     image.BeginInit();
                     image.CacheOption = BitmapCacheOption.OnLoad;
                     image.StreamSource = bytes;
-                    if (frame.PixelWidth > 1500) image.DecodePixelWidth = 1500;
+                    if (frame.PixelWidth >= frame.PixelHeight && frame.PixelWidth > 1500) image.DecodePixelWidth = 1500;
+                    else if (frame.PixelHeight > 1500) image.DecodePixelHeight = 1500;
                     image.EndInit();
                     image.Freeze();
                     return image;
@@ -553,6 +554,7 @@ namespace TrackpadForceClick
             catch (ArgumentException) { return null; }
             catch (FormatException) { return null; }
             catch (NotSupportedException) { return null; }
+            catch (InvalidOperationException) { return null; }
             catch (System.Runtime.InteropServices.COMException) { return null; }
         }
 

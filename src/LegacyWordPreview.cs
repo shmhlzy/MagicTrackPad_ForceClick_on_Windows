@@ -93,7 +93,7 @@ namespace TrackpadForceClick
             byte[] table = storage.Read((flags & 0x0200) == 0 ? "0Table" : "1Table", 16 * 1024 * 1024, token);
             var doc = new LegacyWordPreview(word, table, token);
             return LocalPreviewRichDocument.Render(path, LocalPreviewKind.Office, "Word 97–2003 · 首页（部分版式简化）",
-                doc.width, doc.height, limit, doc.BuildPage, token);
+                doc.width, doc.height, limit, workerToken => doc.BuildPage(workerToken), token);
         }
 
         private Slice Offset(int index)
@@ -299,7 +299,7 @@ namespace TrackpadForceClick
             }
         }
 
-        private FlowDocument BuildPage()
+        private FlowDocument BuildPage(CancellationToken renderToken)
         {
             var flow = LocalPreviewRichDocument.CreateDocument(96);
             flow.PagePadding = new Thickness(Math.Min(left, width * .42), Math.Min(top, height * .42),
@@ -310,11 +310,12 @@ namespace TrackpadForceClick
             int hiddenFields = 0, runCount = 0;
             foreach (Piece piece in pieces)
             {
-                token.ThrowIfCancellationRequested();
+                renderToken.ThrowIfCancellationRequested();
                 int stride = piece.Compressed ? 1 : 2;
                 string value = (piece.Compressed ? CompressedText : Encoding.Unicode).GetString(word, piece.Offset, piece.Count * stride);
                 for (int i = 0; i < value.Length && flow.Blocks.Count < 140 && runCount < 2200;)
                 {
+                    if ((i & 255) == 0) renderToken.ThrowIfCancellationRequested();
                     int fc = piece.Offset + i * stride;
                     if (current == null)
                     {

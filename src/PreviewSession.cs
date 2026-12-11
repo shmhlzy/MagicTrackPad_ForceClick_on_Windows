@@ -459,9 +459,13 @@ namespace TrackpadForceClick
                             else if (kind == LocalPreviewKind.ShellItem) content = LocalPreviewRecycleBin.ReadShellItem(item, token);
                             else if (kind == LocalPreviewKind.Office)
                                 content = LocalPreviewContent.ReadOffice(file, token, limit, delegate(LocalPreviewContent initial) {
-                                    selectionUi.Post(delegate {
-                                        if (contentRead == read && !closed && imagePreview != null) imagePreview.SetContent(initial);
-                                    }, null);
+                                    try
+                                    {
+                                        selectionUi.Post(delegate {
+                                            if (contentRead == read && !closed && imagePreview != null) imagePreview.SetContent(initial);
+                                        }, null);
+                                    }
+                                    catch (InvalidOperationException) { }
                                 });
                             else content = LocalPreviewContent.Read(file, kind, token, limit);
                         }

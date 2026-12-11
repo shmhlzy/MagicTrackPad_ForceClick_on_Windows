@@ -205,24 +205,26 @@ namespace TrackpadForceClick
             if (--remainingParts < 0 || depth > 8) throw new InvalidDataException("网页存档包含过多 MIME 分段。");
             const int headerLimit = 32768;
             int limit = Math.Min(end, start + headerLimit), at = start;
-            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            string previous = null;
+            var headers = new Dictionary<string, StringBuilder>(StringComparer.OrdinalIgnoreCase);
+            StringBuilder previous = null;
             bool complete = false;
             while (at < limit)
             {
+                token.ThrowIfCancellationRequested();
                 int endOfLine;
                 int line = at;
                 at = NextLine(line, limit, out endOfLine);
                 if (line == endOfLine) { complete = true; break; }
                 if ((source[line] == ' ' || source[line] == '\t') && previous != null)
                 {
-                    headers[previous] += " " + source.Substring(line, endOfLine - line).Trim();
+                    previous.Append(' ').Append(source.Substring(line, endOfLine - line).Trim());
                     continue;
                 }
                 int colon = source.IndexOf(':', line, endOfLine - line);
                 if (colon <= line) { previous = null; continue; }
-                previous = source.Substring(line, colon - line);
-                headers[previous] = source.Substring(colon + 1, endOfLine - colon - 1).Trim();
+                string name = source.Substring(line, colon - line);
+                previous = new StringBuilder(source.Substring(colon + 1, endOfLine - colon - 1).Trim());
+                headers[name] = previous;
             }
             if (!complete) throw new InvalidDataException("网页存档 MIME 文件头未结束。");
             string mime = Header(headers, "Content-Type") ?? "text/plain";
@@ -350,10 +352,10 @@ namespace TrackpadForceClick
             return Utf8;
         }
 
-        private static string Header(Dictionary<string, string> headers, string key)
+        private static string Header(Dictionary<string, StringBuilder> headers, string key)
         {
-            string value;
-            return headers.TryGetValue(key, out value) ? value : null;
+            StringBuilder value;
+            return headers.TryGetValue(key, out value) ? value.ToString() : null;
         }
 
         private static string NormalizeCid(string value)

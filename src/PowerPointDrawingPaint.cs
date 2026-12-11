@@ -135,11 +135,11 @@ namespace TrackpadForceClick
                 case "sysClr":
                     return HexColor(node.GetAttribute("lastClr")) ?? (name == "window" ? Colors.White : Colors.Black);
                 case "prstClr":
+                    if (name.Length > 32) return null;
                     if (name.StartsWith("dk", StringComparison.Ordinal)) name = "Dark" + name.Substring(2);
                     if (name.StartsWith("lt", StringComparison.Ordinal)) name = "Light" + name.Substring(2);
                     if (name.StartsWith("med", StringComparison.Ordinal)) name = "Medium" + name.Substring(3);
-                    try { return (Color)ColorConverter.ConvertFromString(name); }
-                    catch (FormatException) { return null; }
+                    return OfficePreviewXml.NamedColor(name);
                 case "schemeClr":
                     if (name == "phClr") return placeholder;
                     return ThemeColor(name);

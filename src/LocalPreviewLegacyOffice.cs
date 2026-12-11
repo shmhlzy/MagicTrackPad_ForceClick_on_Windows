@@ -10,6 +10,8 @@ namespace TrackpadForceClick
 {
     internal static class LocalPreviewLegacyOffice
     {
+        private static readonly SemaphoreSlim SlidesRenderer = new SemaphoreSlim(1, 1);
+
         internal static bool Supports(string extension)
         {
             switch ((extension ?? string.Empty).ToLowerInvariant())
@@ -25,13 +27,27 @@ namespace TrackpadForceClick
             if (extension == ".doc" && IsRtfFile(path))
                 return LocalPreviewRichDocument.ReadRtf(path, LocalPreviewRichDocument.ReadFile(path, token),
                     LocalPreviewKind.Office, limit, token);
+            if (extension == ".ppt" || extension == ".pps")
+            {
+                try
+                {
+                    return PreviewSta.Render(SlidesRenderer, "TrackpadForceClick.LegacySlidePage", token, workerToken => {
+                        using (var slides = new CompoundPreviewStorage(path))
+                            return LegacyPowerPointPreview.Read(path, slides, limit, workerToken);
+                    });
+                }
+                catch (TimeoutException)
+                {
+                    return new LocalPreviewContent { Kind = LocalPreviewKind.Office, Title = Path.GetFileName(path),
+                        PowerPoint = PowerPointPreviewState.Partial, Summary = "幻灯片排版超出预览时间上限" };
+                }
+            }
             using (var storage = new CompoundPreviewStorage(path))
             {
                 switch (extension)
                 {
                     case ".doc": return LegacyWordPreview.Read(path, storage, limit, token);
                     case ".xls": return LegacyExcelPreview.Read(path, storage, token);
-                    case ".ppt": case ".pps": return LegacyPowerPointPreview.Read(path, storage, limit, token);
                     default: throw new InvalidDataException("旧版 Office 文件类型不受支持。");
                 }
             }

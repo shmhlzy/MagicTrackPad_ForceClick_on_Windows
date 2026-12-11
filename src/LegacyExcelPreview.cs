@@ -39,7 +39,10 @@ namespace TrackpadForceClick
         private readonly List<Record> fontRecords = new List<Record>(), formats = new List<Record>();
         private readonly Dictionary<int, string> numbers = new Dictionary<int, string>();
         private readonly Color?[] colors = new Color?[64];
-        private bool date1904;
+        private const int SharedSegmentLimit = 8192, FormulaSegmentLimit = 128;
+        private bool date1904, limitedSharedStrings, limitedText;
+
+        private sealed class StringBudgetExceeded : Exception { }
 
         private LegacyExcelPreview(byte[] data, CancellationToken token)
         {
@@ -66,13 +69,21 @@ namespace TrackpadForceClick
                 token.ThrowIfCancellationRequested();
                 Record record = ReadRecord(ref at);
                 if (record.Type == Eof) break;
-                if (inStrings && record.Type == Continue) { strings.Add(record); continue; }
-                inStrings = record.Type == 0x00fc;
+                if (inStrings && record.Type == Continue)
+                {
+                    if (record.Length != 0)
+                    {
+                        if (strings.Count < SharedSegmentLimit) strings.Add(record);
+                        else limitedSharedStrings = true;
+                    }
+                    continue;
+                }
+                inStrings = record.Type == 0x00fc && strings.Count == 0;
                 int start = record.Start;
                 switch (record.Type)
                 {
                     case 0x002f: throw LocalPreviewLegacyOffice.Password();
-                    case 0x00fc: strings.Add(record); break;
+                    case 0x00fc: if (inStrings) strings.Add(record); break;
                     case 0x0085:
                         if (record.Length >= 8 && (data[start + 4] & 3) == 0 && data[start + 5] == 0 && sheets.Count < 256)
                             sheets.Add(new Sheet { Offset = B.I32(data, start), Name = ShortString(record, 6) });
@@ -92,8 +103,10 @@ namespace TrackpadForceClick
                     case 0x0092: ReadPalette(record); break;
                 }
             }
+            var examinedSheets = new HashSet<int>();
             foreach (Sheet sheet in sheets)
             {
+                if (!examinedSheets.Add(sheet.Offset)) continue;
                 var content = ReadSheet(path, sheet);
                 if (content != null) return content;
             }
@@ -143,9 +156,17 @@ namespace TrackpadForceClick
                 if (record.Type == 0x0207 && textFormula != null && record.Length >= 3)
                 {
                     var parts = new List<Record> { record };
+                    bool limited = false;
                     while (B.Fits(data, at, 4) && B.U16(data, at) == Continue)
-                        parts.Add(ReadRecord(ref at));
-                    textFormula.Value = ReadBiffString(parts, 0);
+                    {
+                        token.ThrowIfCancellationRequested();
+                        Record next = ReadRecord(ref at);
+                        if (next.Length == 0) continue;
+                        if (parts.Count < FormulaSegmentLimit) parts.Add(next);
+                        else limited = true;
+                    }
+                    try { textFormula.Value = new StringCursor(data, parts, 0, limited).Read(true); }
+                    catch (StringBudgetExceeded) { limitedText = true; }
                     textFormula = null;
                     continue;
                 }
@@ -216,7 +237,8 @@ namespace TrackpadForceClick
             return new LocalPreviewContent {
                 Kind = LocalPreviewKind.Office, Title = Path.GetFileName(path), Table = values,
                 Excel = ExcelSheetPreview.Draw(cells, values, layout, style, token),
-                Summary = "Excel 97–2003 · " + (string.IsNullOrEmpty(sheet.Name) ? "首张工作表" : sheet.Name) + " · 最多 60 行、12 列"
+                Summary = "Excel 97–2003 · " + (string.IsNullOrEmpty(sheet.Name) ? "首张工作表" : sheet.Name) +
+                    " · 最多 60 行、12 列" + (limitedText ? " · 部分文本超出预览范围" : string.Empty)
             };
         }
 
@@ -355,7 +377,7 @@ namespace TrackpadForceClick
                     Font = font < fonts.Length && fonts[font] != null ? fonts[font] : new ExcelPreviewFont(),
                     NumberFormat = B.U16(data, at + 2), Horizontal = Horizontal[align & 7], Vertical = Vertical[(align >> 4) & 7],
                     Wrap = (align & 8) != 0, Indent = data[at + 8] & 15,
-                    Fill = (fill >> 26) == 0 ? null : ColorAt(B.U16(data, at + 18) & 127),
+                    Fill = (fill >> 26) == 1 ? ColorAt(B.U16(data, at + 18) & 127) : null,
                     Borders = new[] { Edge(border & 15, border >> 16), Edge((border >> 8) & 15, fill),
                         Edge((border >> 4) & 15, border >> 23), Edge((border >> 12) & 15, fill >> 7) }
                 };
@@ -401,12 +423,14 @@ namespace TrackpadForceClick
             var map = new Dictionary<int, string>();
             if (needed.Count == 0 || strings.Count == 0 || strings[0].Length < 8) return map;
             int count = Math.Min(B.I32(data, strings[0].Start + 4), 500000);
-            var cursor = new StringCursor(data, strings, 8);
+            var cursor = new StringCursor(data, strings, 8, limitedSharedStrings);
             for (int i = 0; i < count && needed.Count != 0; i++)
             {
                 if ((i & 63) == 0) token.ThrowIfCancellationRequested();
                 bool keep = needed.Remove(i);
-                string value = cursor.Read(keep);
+                string value;
+                try { value = cursor.Read(keep); }
+                catch (StringBudgetExceeded) { limitedText = true; break; }
                 if (keep) map.Add(i, value);
             }
             return map;
@@ -418,12 +442,14 @@ namespace TrackpadForceClick
         {
             private readonly byte[] data;
             private readonly List<Record> spans;
+            private readonly bool limited;
             private int segment, at;
 
-            internal StringCursor(byte[] data, List<Record> spans, int offset)
+            internal StringCursor(byte[] data, List<Record> spans, int offset, bool limited = false)
             {
                 this.data = data;
                 this.spans = spans;
+                this.limited = limited;
                 at = spans[0].Start + offset;
             }
 
@@ -481,7 +507,11 @@ namespace TrackpadForceClick
 
             private void NextSegment()
             {
-                if (++segment >= spans.Count) throw new InvalidDataException("Excel 字符串表不完整。");
+                if (++segment >= spans.Count)
+                {
+                    if (limited) throw new StringBudgetExceeded();
+                    throw new InvalidDataException("Excel 字符串表不完整。");
+                }
                 at = spans[segment].Start;
             }
         }

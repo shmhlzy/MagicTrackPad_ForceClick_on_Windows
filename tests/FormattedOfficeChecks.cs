@@ -35,6 +35,8 @@ namespace TrackpadForceClick
                     initial.PageImage != null && initial.PageImage.IsFrozen, "Word supplies a frozen formatted first page before the detailed pass");
                 Check(result.Word == WordPreviewState.Paginated && result.PageImage != null && result.PageImage.IsFrozen &&
                     result.Text.Contains(StyledWordMarker), "Word keeps its text excerpt and publishes the detailed first page");
+                Check(LocalPreviewContent.Read(files.Word, LocalPreviewKind.Details, CancellationToken.None, new Size(900, 900)).PageImage != null,
+                    "the file-details entry preserves the requested formatted Office preview");
                 Check(result.PageImage.PixelWidth > result.PageImage.PixelHeight &&
                     HasColor(result.PageImage, WordPictureColor) && !HasColor(initial.PageImage, WordPictureColor),
                     "Word uses saved landscape page geometry and upgrades the same content with an inline image");
@@ -62,6 +64,11 @@ namespace TrackpadForceClick
                     "Excel applies the 1904 date system and the cell's percentage format");
                 Check(sheet.Values[1][2] == 1234.5.ToString("\"USD \"#,##0.00", CultureInfo.CurrentCulture),
                     "Excel applies a workbook custom currency format");
+                var culture = CultureInfo.CurrentCulture;
+                Check(ExcelPreviewNumberFormat.Display("-1234.5", 164, "#,##0.00;(#,##0.00);\"-\";@", false) ==
+                    (-1234.5).ToString("#,##0.00;(#,##0.00);\"-\"", culture), "Excel uses the numeric sections of a four-section format");
+                Check(ExcelPreviewNumberFormat.Display("0.500001423611111", 165, "hh:mm:ss.000", false) ==
+                    new DateTime(2000, 1, 1, 12, 0, 0, 123).ToString("HH:mm:ss.fff", culture), "Excel preserves milliseconds in a saved time format");
                 var combined = sheet.Selection(0, 0, 0, 0);
                 var firstCell = sheet.Selection(1, 0, 1, 0);
                 var secondCell = sheet.Selection(1, 1, 1, 1);
@@ -70,6 +77,9 @@ namespace TrackpadForceClick
                     sheet.Hit(new System.Windows.Point(firstCell.Right + 5, combined.Top + 5), out row, out column) &&
                     row == 0 && column == 0 && !sheet.Visible(2, 1),
                     "Excel uses varied widths, merged-cell hit testing and hidden rows");
+                Check(sheet.MoveSelection(0, 0, 0, 1, out row, out column) && row == 0 && column == 2 &&
+                    sheet.MoveSelection(row, column, 0, -1, out row, out column) && row == 0 && column == 0,
+                    "Excel keyboard selection crosses merged cells by their visible edges and copies from the anchor");
                 var graphic = new DrawingVisual();
                 using (DrawingContext context = graphic.RenderOpen())
                     context.DrawImage(sheet.Drawing, new Rect(sheet.Size));
@@ -80,7 +90,7 @@ namespace TrackpadForceClick
                 painted.CopyPixels(new Int32Rect((int)combined.Left + 5, (int)combined.Top + 5, 1, 1), sample, 4, 0);
                 Check(sample[2] == SheetHeaderColor.R && sample[1] == SheetHeaderColor.G && sample[0] == SheetHeaderColor.B,
                     "Excel paints workbook header fill in the displayed sheet");
-                return 10;
+                return 14;
             }
         }
 

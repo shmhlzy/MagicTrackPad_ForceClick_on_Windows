@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -40,7 +41,25 @@ namespace TrackpadForceClick
                 "recall flags block reads without treating ordinary links as cloud-only");
             Check(PreviewFileAvailability.Classify(FileAttributes.ReparsePoint, cloudTag, 0x11) == CloudAvailability.Unknown,
                 "provider verification by itself does not establish a missing download");
-            return 8;
+            FileAttributes taggedDirectory = FileAttributes.Directory | FileAttributes.ReparsePoint;
+            var availableDirectory = new PreviewFileAvailability(CloudAvailability.Available, FileAttributes.Directory, 0, DateTime.MinValue, true);
+            var availableCloud = new PreviewFileAvailability(CloudAvailability.Available, taggedDirectory, 0, DateTime.MinValue, true, true);
+            var link = new PreviewFileAvailability(CloudAvailability.Available, taggedDirectory, 0, DateTime.MinValue, true);
+            var onDemand = new PreviewFileAvailability(CloudAvailability.Incomplete, taggedDirectory | recall, 0, DateTime.MinValue, true, true);
+            Check(PreviewFileAvailability.CanEnumerateDirectory(availableCloud) && !PreviewFileAvailability.CanEnumerateDirectory(onDemand),
+                "the picker can list a local Cloud Files directory while content awaiting recall stays out of the scan");
+            var visited = new List<string>();
+            Check(!PickerSearchSelection.CanEnumeratePath(@"C:\Fixture\Mount\Child", path => {
+                    visited.Add(path);
+                    return path.EndsWith(@"\Mount", StringComparison.Ordinal) ? link : availableDirectory;
+                }) && visited.SequenceEqual(new[] { @"C:\", @"C:\Fixture", @"C:\Fixture\Mount" }),
+                "search verifies ancestors top down and never looks inside a directory redirection");
+            bool exists;
+            Check(PreviewFileAvailability.CanInspectFolderSettings(executable + ".missing.ini", out exists) && !exists,
+                "a missing configuration file is different from an unavailable one");
+            Check(!PreviewFileAvailability.CanInspectFolderSettings(Path.GetDirectoryName(executable), out exists) && exists,
+                "a directory replacing folder configuration cannot be opened as an INI file");
+            return 12;
         }
 
         internal static void CloudSmoke(string root)

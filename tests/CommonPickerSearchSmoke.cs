@@ -51,13 +51,13 @@ namespace TrackpadForceClick
         private static void CheckSearchDialog(string mode, string directory, string query, string unique, string duplicate)
         {
             string ready = directory + ".search-" + mode;
-            string request = ready + ".group", response = ready + ".result";
+            string request = ready + ".group", response = ready + ".result", submit = ready + ".submit";
             string launch = "--common-picker-fixture search-" + mode + " " + Preview.QuoteItemPath(directory) + " " + Preview.QuoteItemPath(ready);
             using (var fixture = Process.Start(new ProcessStartInfo(Application.ExecutablePath, launch) { UseShellExecute = false }))
             {
+                IntPtr dialog = IntPtr.Zero;
                 try
                 {
-                    IntPtr dialog = IntPtr.Zero;
                     Wait(delegate {
                         long handle;
                         if (fixture.HasExited) throw new InvalidOperationException("The search fixture exited early.");
@@ -69,16 +69,15 @@ namespace TrackpadForceClick
                     var root = AutomationElement.FromHandle(dialog);
                     var search = root.FindFirst(TreeScope.Descendants, ById("SearchEditBox"));
                     Require(search != null, "The fixture search input is missing.");
+                    var host = TreeWalker.RawViewWalker.GetParent(search);
+                    IntPtr searchWindow = host == null ? IntPtr.Zero : new IntPtr(host.Current.NativeWindowHandle);
+                    Require(searchWindow != IntPtr.Zero && Native.IsChild(dialog, searchWindow) && Native.OwnedBy(searchWindow, fixture.Id),
+                        "The fixture search control does not have an owned native window.");
+                    Native.SetForegroundWindow(dialog);
                     search.SetFocus();
                     ((ValuePattern)search.GetCurrentPattern(ValuePattern.Pattern)).SetValue(query);
-                    uint processId;
-                    uint threadId = Native.GetWindowThreadProcessId(dialog, out processId);
-                    var focus = new GuiThreadInfo { Size = Marshal.SizeOf(typeof(GuiThreadInfo)) };
-                    Require(GetGUIThreadInfo(threadId, ref focus) && focus.Active == dialog && Native.IsChild(dialog, focus.Focus) &&
-                        search.Current.HasKeyboardFocus, "The fixture search input did not acquire focus.");
-                    Require(Native.PostMessage(focus.Focus, 0x0100, new IntPtr(13), new IntPtr(0x1c0001)) &&
-                        Native.PostMessage(focus.Focus, 0x0101, new IntPtr(13), new IntPtr(unchecked((int)0xc01c0001))),
-                        "Could not start the search in the owned dialog.");
+                    Wait(() => Equals(ReadValue(search), query), 2000, "The fixture search input did not accept its query.");
+                    File.WriteAllText(submit, searchWindow.ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture));
 
                     AutomationElement scope = null;
                     var expected = new AndCondition(itemType, new OrCondition(
@@ -110,11 +109,14 @@ namespace TrackpadForceClick
                 }
                 finally
                 {
-                    if (!fixture.HasExited) fixture.Kill();
+                    if (!fixture.HasExited && Native.IsWindowVisible(dialog) && Native.OwnedBy(dialog, fixture.Id))
+                        Native.PostMessage(dialog, 0x0010, IntPtr.Zero, IntPtr.Zero);
+                    if (!fixture.WaitForExit(1100)) fixture.Kill();
                     fixture.WaitForExit(2500);
                     File.Delete(ready);
                     File.Delete(request);
                     File.Delete(response);
+                    File.Delete(submit);
                 }
             }
         }
@@ -133,10 +135,24 @@ namespace TrackpadForceClick
         private static void VerifySearchResult(IntPtr dialog, AutomationElement root, AutomationElement row,
             string expected, SelectionIssue expectedIssue)
         {
+            object scroll;
+            if (row.Current.IsOffscreen && row.TryGetCurrentPattern(ScrollItemPattern.Pattern, out scroll))
+                ((ScrollItemPattern)scroll).ScrollIntoView();
             var cache = new CacheRequest();
             cache.Add(AutomationElement.NameProperty);
-            var cached = row.GetUpdatedCache(cache);
-            var bounds = row.Current.BoundingRectangle;
+            cache.Add(AutomationElement.BoundingRectangleProperty);
+            cache.Add(AutomationElement.IsOffscreenProperty);
+            var bounds = System.Windows.Rect.Empty;
+            AutomationElement cached = null;
+            var clock = Stopwatch.StartNew();
+            long stableSince = 0;
+            Wait(delegate {
+                cached = row.GetUpdatedCache(cache);
+                var current = cached.Cached.BoundingRectangle;
+                if (current != bounds || cached.Cached.IsOffscreen || current.IsEmpty) stableSince = clock.ElapsedMilliseconds;
+                bounds = current;
+                return clock.ElapsedMilliseconds - stableSince >= 120;
+            }, 2500, "The fixture search row did not settle in its visible viewport.");
             IntPtr view = Native.SingleVisibleChild(dialog, "SHELLDLL_DefView", null);
             Require(view != IntPtr.Zero && !bounds.IsEmpty, "The synthetic result does not have a visible Shell row.");
             var target = new PreviewTarget { Foreground = dialog, ForegroundAtDown = dialog, ShellView = view, Hit = view,
@@ -185,8 +201,22 @@ namespace TrackpadForceClick
         {
             if (control == null) return null;
             string last = null;
+            bool submitted = false;
             var timer = new Timer { Interval = 60 };
             timer.Tick += delegate {
+                if (!submitted)
+                {
+                    long handle;
+                    try { if (!Int64.TryParse(File.ReadAllText(control + ".submit"), out handle)) return; }
+                    catch (IOException) { return; }
+                    IntPtr input = new IntPtr(handle);
+                    IntPtr owner = Native.GetAncestor(input, 2);
+                    if (!Native.OwnedBy(input, Process.GetCurrentProcess().Id) || Native.ClassName(owner) != Preview.CommonDialogClass) return;
+                    // Activate the search control on the test dialog's own GUI thread.
+                    SetFocus(input);
+                    submitted = Native.PostMessage(input, 0x0100, new IntPtr(13), new IntPtr(0x1c0001)) &&
+                        Native.PostMessage(input, 0x0101, new IntPtr(13), new IntPtr(unchecked((int)0xc01c0001)));
+                }
                 string requested;
                 try { requested = File.ReadAllText(control + ".group"); }
                 catch (IOException) { return; }
@@ -217,6 +247,9 @@ namespace TrackpadForceClick
 
         [StructLayout(LayoutKind.Sequential)]
         private struct FixturePropertyKey { internal Guid Format; internal uint Id; }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetFocus(IntPtr window);
 
         [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IFixtureServiceProvider

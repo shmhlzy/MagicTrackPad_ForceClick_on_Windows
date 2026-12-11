@@ -116,9 +116,7 @@ namespace TrackpadForceClick
             ExcelPreviewCell[][] cells;
             content.Table = ReadWorksheet(archive, sheet, strings, style, layout, out cells, token);
             if (!draw || content.Table == null) return;
-            try { content.Excel = ExcelSheetPreview.Draw(cells, content.Table, layout, style, token); }
-            catch (ArgumentException ex) { System.Diagnostics.Debug.WriteLine(ex); }
-            catch (InvalidOperationException ex) { System.Diagnostics.Debug.WriteLine(ex); }
+            content.Excel = ExcelSheetPreview.Draw(cells, content.Table, layout, style, token);
         }
 
         private static string ReadWordParagraphs(ZipArchive archive, string path, CancellationToken token)
@@ -166,7 +164,8 @@ namespace TrackpadForceClick
                     token.ThrowIfCancellationRequested();
                     if (reader.NodeType != XmlNodeType.Element) continue;
                     if (reader.LocalName != "row") { layout.Read(reader); continue; }
-                    int absolute = Math.Max(nextRow, Math.Min(1048575, OfficePreviewXml.Integer(reader.GetAttribute("r"), nextRow + 1) - 1));
+                    int rowNumber = Math.Max(1, OfficePreviewXml.Integer(reader.GetAttribute("r"), nextRow + 1));
+                    int absolute = Math.Min(1048575, Math.Max(nextRow, rowNumber - 1));
                     if (rowCount == 0 && absolute >= SheetRows) layout.FirstRow = absolute;
                     nextRow = absolute + 1;
                     int index = absolute - layout.FirstRow;

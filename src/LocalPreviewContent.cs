@@ -102,7 +102,7 @@ namespace TrackpadForceClick
             token.ThrowIfCancellationRequested();
             switch (kind)
             {
-                case LocalPreviewKind.Details: return ReadDetails(path, token);
+                case LocalPreviewKind.Details: return ReadDetails(path, token, limit: limit);
                 case LocalPreviewKind.Text: return ReadText(path, token);
                 case LocalPreviewKind.Archive: return ReadArchive(path, token);
                 case LocalPreviewKind.Office: return ReadOffice(path, token, limit);
@@ -164,7 +164,8 @@ namespace TrackpadForceClick
             };
         }
 
-        private static LocalPreviewContent ReadDetails(string path, CancellationToken token, bool tryArchive = true)
+        private static LocalPreviewContent ReadDetails(string path, CancellationToken token, bool tryArchive = true,
+            System.Drawing.Size? limit = null)
         {
             FileAttributes attributes = File.GetAttributes(path);
             bool directory = (attributes & FileAttributes.Directory) != 0;
@@ -173,7 +174,7 @@ namespace TrackpadForceClick
             // The worker has verified the physical attributes by this point.
             if (tryArchive && !directory && (string.Equals(extension, ".zip", StringComparison.OrdinalIgnoreCase) ||
                 LocalPreviewSevenZip.Supports(extension))) return ReadArchive(path, token);
-            if (tryArchive && !directory && LocalPreviewOffice.Supports(extension)) return ReadOffice(path, token);
+            if (tryArchive && !directory && LocalPreviewOffice.Supports(extension)) return ReadOffice(path, token, limit);
             string type = directory ? "文件夹" :
                 string.Equals(extension, ".exe", StringComparison.OrdinalIgnoreCase) ? "应用程序" :
                 string.Equals(extension, ".url", StringComparison.OrdinalIgnoreCase) ? "Internet 快捷方式" :

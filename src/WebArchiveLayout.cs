@@ -31,7 +31,45 @@ namespace TrackpadForceClick
 
         private sealed class Rule
         {
-            internal string Tag, Class, Id, Style;
+            internal string Tag, Class, Id;
+            internal Style Declarations;
+        }
+
+        private struct Style
+        {
+            internal Brush Foreground, Background;
+            internal FontWeight? Weight;
+            internal FontStyle? Slant;
+            internal double? Size;
+            internal FontFamily Font;
+            internal TextDecorationCollection Decorations;
+            internal TextAlignment? Alignment;
+
+            internal void Merge(Style later)
+            {
+                Foreground = later.Foreground ?? Foreground;
+                Background = later.Background ?? Background;
+                Weight = later.Weight ?? Weight;
+                Slant = later.Slant ?? Slant;
+                Size = later.Size ?? Size;
+                Font = later.Font ?? Font;
+                Decorations = later.Decorations ?? Decorations;
+                Alignment = later.Alignment ?? Alignment;
+            }
+
+            internal void Apply(TextElement item)
+            {
+                if (Foreground != null) item.Foreground = Foreground;
+                if (Background != null) item.Background = Background;
+                if (Weight.HasValue) item.FontWeight = Weight.Value;
+                if (Slant.HasValue) item.FontStyle = Slant.Value;
+                if (Size.HasValue) item.FontSize = Size.Value;
+                if (Font != null) item.FontFamily = Font;
+                var inline = item as Inline;
+                if (inline != null && Decorations != null) inline.TextDecorations = Decorations;
+                var block = item as Block;
+                if (block != null && Alignment.HasValue) block.TextAlignment = Alignment.Value;
+            }
         }
 
         private static readonly HashSet<string> Void = new HashSet<string>(new[] {
@@ -50,10 +88,13 @@ namespace TrackpadForceClick
         private static readonly Regex Selector = new Regex(@"^([a-zA-Z][\w-]*)?(?:\.([\w-]+)|#([\w-]+))?$", RegexOptions.CultureInvariant);
         private static readonly Regex CssComment = new Regex(@"/\*[\s\S]*?\*/",
             RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(65));
+        private static readonly char[] ClassSeparators = { ' ', '\t', '\r', '\n', '\f' };
+        private const int StyleSheetLimit = 12, StyleRuleLimit = 160, StyleDeclarationLimit = 32;
         private readonly WebArchive archive;
         private readonly CancellationToken token;
         private readonly List<Rule> rules = new List<Rule>();
         private int remainingText = 36000, remainingImages = 14, remainingCells = 128;
+        private int remainingStyleSheets = StyleSheetLimit, remainingCss = 128 * 1024;
 
         private WebArchiveLayout(WebArchive archive, CancellationToken token)
         {
@@ -129,10 +170,12 @@ namespace TrackpadForceClick
                 if (closing) { Close(open, tag); continue; }
                 if ((Skip.Contains(tag) || tag == "style" || tag == "title") && !Void.Contains(tag))
                 {
+                    nodes++;
+                    if (html[close - 1] == '/') continue;
                     string marker = "</" + tag;
                     int stop = html.IndexOf(marker, at, end - at, StringComparison.OrdinalIgnoreCase);
                     if (stop < 0) break;
-                    if (tag == "style") LoadRules(html.Substring(at, Math.Min(32768, stop - at)));
+                    if (tag == "style" && TakeStyleSheet()) LoadRules(html, at, stop - at);
                     stop = html.IndexOf('>', stop, end - stop);
                     at = stop < 0 ? end : stop + 1;
                     continue;
@@ -140,8 +183,11 @@ namespace TrackpadForceClick
                 if (Skip.Contains(tag)) continue;
                 var element = new Node { Tag = tag };
                 ReadAttributes(element, html, nameEnd, close);
-                if (tag == "link" && rules.Count < 160 && element.Attr("rel").Equals("stylesheet", StringComparison.OrdinalIgnoreCase))
-                    LoadRules(archive.StyleSheet(element.Attr("href")));
+                if (tag == "link" && element.Attr("rel").Equals("stylesheet", StringComparison.OrdinalIgnoreCase) && TakeStyleSheet())
+                {
+                    string css = archive.StyleSheet(element.Attr("href"));
+                    if (css != null) LoadRules(css, 0, css.Length);
+                }
                 if (tag == "li" || tag == "tr" || tag == "p") CloseCurrent(open, tag);
                 if (tag == "td" || tag == "th") CloseCurrent(open, "td", "th");
                 open[open.Count - 1].Children.Add(element);
@@ -261,13 +307,11 @@ namespace TrackpadForceClick
 
         private void AddInline(InlineCollection collection, Node node, bool preformatted)
         {
+            token.ThrowIfCancellationRequested();
             if (remainingText <= 0 || Hidden(node)) return;
             if (node.Text != null)
             {
-                string text = node.Text.Substring(0, Math.Min(node.Text.Length, remainingText));
-                remainingText -= text.Length;
-                if (!preformatted) text = Space.Replace(text, " ");
-                if (text.Length != 0) collection.Add(new Run(text.Replace("\0", string.Empty)));
+                AddText(collection, node.Text, preformatted);
                 return;
             }
             if (node.Tag == "br") { collection.Add(new LineBreak()); return; }
@@ -282,7 +326,7 @@ namespace TrackpadForceClick
                     double height = X.Clamp(Pixels(node.Attr("height"), width * bmp.PixelHeight / bmp.PixelWidth), 1, 600);
                     collection.Add(new InlineUIContainer(new Image { Source = bmp, Width = width, Height = height, Stretch = Stretch.Uniform }));
                 }
-                else if (node.Attr("alt").Length != 0) collection.Add(new Run(node.Attr("alt")));
+                else AddText(collection, node.Attr("alt"), preformatted);
                 return;
             }
             var span = new Span();
@@ -300,6 +344,14 @@ namespace TrackpadForceClick
             ApplyStyle(span, node);
             foreach (Node child in node.Children) AddInline(span.Inlines, child, preformatted);
             if (span.Inlines.Count != 0) collection.Add(span);
+        }
+
+        private void AddText(InlineCollection collection, string value, bool preformatted)
+        {
+            string text = value.Substring(0, Math.Min(value.Length, remainingText));
+            remainingText -= text.Length;
+            if (!preformatted) text = Space.Replace(text, " ");
+            if (text.Length != 0) collection.Add(new Run(text.Replace("\0", string.Empty)));
         }
 
         private void AddTable(BlockCollection target, Node node)
@@ -342,22 +394,34 @@ namespace TrackpadForceClick
             if (list.ListItems.Count != 0) { ApplyStyle(list, node); target.Add(list); }
         }
 
-        private void LoadRules(string css)
+        private bool TakeStyleSheet()
         {
-            if (string.IsNullOrEmpty(css) || rules.Count >= 160) return;
+            token.ThrowIfCancellationRequested();
+            if (remainingStyleSheets == 0 || remainingCss == 0 || rules.Count == StyleRuleLimit) return false;
+            remainingStyleSheets--;
+            return true;
+        }
+
+        private void LoadRules(string css, int start, int length)
+        {
+            length = Math.Min(length, Math.Min(remainingCss, 32768));
+            if (length == 0) return;
+            remainingCss -= length;
             try
             {
-                css = CssComment.Replace(css.Substring(0, Math.Min(css.Length, 32768)), string.Empty);
+                css = CssComment.Replace(css.Substring(start, length), string.Empty);
                 foreach (Match pair in RuleSource.Matches(css))
                 {
-                    if (rules.Count >= 160) return;
+                    token.ThrowIfCancellationRequested();
+                    if (rules.Count == StyleRuleLimit) return;
+                    Style declarations = ParseDeclarations(pair.Groups[2].Value);
                     foreach (string selector in pair.Groups[1].Value.Split(','))
                     {
-                        if (rules.Count >= 160) return;
+                        if (rules.Count == StyleRuleLimit) return;
                         Match match = Selector.Match(selector.Trim());
                         if (!match.Success || match.Length == 0) continue;
                         rules.Add(new Rule { Tag = match.Groups[1].Value.ToLowerInvariant(), Class = match.Groups[2].Value,
-                            Id = match.Groups[3].Value, Style = pair.Groups[2].Value });
+                            Id = match.Groups[3].Value, Declarations = declarations });
                     }
                 }
             }
@@ -372,63 +436,72 @@ namespace TrackpadForceClick
 
         private void ApplyStyle(TextElement item, Node node)
         {
-            string classes = " " + node.Attr("class").Replace('\t', ' ') + " ";
+            token.ThrowIfCancellationRequested();
+            string classList = node.Attr("class");
+            var classes = classList.Length == 0 ? null : new HashSet<string>(
+                classList.Split(ClassSeparators, StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
             string id = node.Attr("id");
+            var style = new Style();
             foreach (Rule rule in rules)
                 if ((rule.Tag.Length == 0 || rule.Tag == node.Tag) &&
-                    (rule.Class.Length == 0 || classes.IndexOf(" " + rule.Class + " ", StringComparison.Ordinal) >= 0) &&
-                    (rule.Id.Length == 0 || rule.Id == id)) ApplyDeclarations(item, rule.Style);
-            ApplyDeclarations(item, node.Attr("style"));
+                    (rule.Class.Length == 0 || (classes != null && classes.Contains(rule.Class))) &&
+                    (rule.Id.Length == 0 || rule.Id == id)) style.Merge(rule.Declarations);
+            style.Merge(ParseDeclarations(node.Attr("style")));
             if (node.Tag == "font")
             {
                 Color? color = CssColor(node.Attr("color"));
-                if (color.HasValue) item.Foreground = X.Brush(color.Value);
-                if (node.Attr("face").Length != 0) item.FontFamily = X.Font(node.Attr("face"));
+                if (color.HasValue) style.Foreground = X.Brush(color.Value);
+                if (node.Attr("face").Length != 0) style.Font = X.Font(node.Attr("face"));
             }
+            style.Apply(item);
         }
 
-        private static void ApplyDeclarations(TextElement item, string style)
+        private static Style ParseDeclarations(string text)
         {
-            if (style.Length == 0) return;
-            foreach (string declaration in style.Split(';'))
+            var style = new Style();
+            int next = 0;
+            for (int count = 0; next < text.Length && count < StyleDeclarationLimit; count++)
             {
-                int colon = declaration.IndexOf(':');
+                int start = next;
+                int end = text.IndexOf(';', start);
+                if (end < 0) end = text.Length;
+                next = end + 1;
+                int colon = text.IndexOf(':', start, end - start);
                 if (colon < 0) continue;
-                string value = declaration.Substring(colon + 1).Trim().ToLowerInvariant();
+                string value = text.Substring(colon + 1, end - colon - 1).Trim().ToLowerInvariant();
                 int important = value.IndexOf("!important", StringComparison.Ordinal);
                 if (important >= 0) value = value.Substring(0, important).TrimEnd();
-                switch (declaration.Substring(0, colon).Trim().ToLowerInvariant())
+                switch (text.Substring(start, colon - start).Trim().ToLowerInvariant())
                 {
                     case "color":
                         Color? ink = CssColor(value);
-                        if (ink.HasValue) item.Foreground = X.Brush(ink.Value);
+                        if (ink.HasValue) style.Foreground = X.Brush(ink.Value);
                         break;
                     case "background": case "background-color":
                         Color? fill = CssColor(value);
-                        if (fill.HasValue) item.Background = X.Brush(fill.Value);
+                        if (fill.HasValue) style.Background = X.Brush(fill.Value);
                         break;
                     case "font-weight":
-                        item.FontWeight = value == "bold" || value == "bolder" || X.Integer(value) >= 600 ? FontWeights.Bold : FontWeights.Normal;
+                        style.Weight = value == "bold" || value == "bolder" || X.Integer(value) >= 600 ? FontWeights.Bold : FontWeights.Normal;
                         break;
-                    case "font-style": item.FontStyle = value == "italic" || value == "oblique" ? FontStyles.Italic : FontStyles.Normal; break;
-                    case "font-size": item.FontSize = X.Clamp(Pixels(value, item.FontSize), 7, 92); break;
-                    case "font-family": item.FontFamily = X.Font(value.Trim('\'', '"')); break;
+                    case "font-style": style.Slant = value == "italic" || value == "oblique" ? FontStyles.Italic : FontStyles.Normal; break;
+                    case "font-size":
+                        double pixels = Pixels(value, double.NaN);
+                        if (!double.IsNaN(pixels)) style.Size = X.Clamp(pixels, 7, 92);
+                        break;
+                    case "font-family": style.Font = X.Font(value.Trim('\'', '"')); break;
                     case "text-decoration":
-                        var inline = item as Inline;
-                        if (inline != null && value.Contains("underline")) inline.TextDecorations = TextDecorations.Underline;
-                        if (inline != null && value.Contains("line-through")) inline.TextDecorations = TextDecorations.Strikethrough;
+                        if (value.Contains("underline")) style.Decorations = TextDecorations.Underline;
+                        if (value.Contains("line-through")) style.Decorations = TextDecorations.Strikethrough;
                         break;
                     case "text-align":
-                        var block = item as Block;
-                        if (block != null)
-                        {
-                            TextAlignment alignment;
-                            if (Enum.TryParse(value, true, out alignment) && Enum.IsDefined(typeof(TextAlignment), alignment))
-                                block.TextAlignment = alignment;
-                        }
+                        TextAlignment alignment;
+                        if (Enum.TryParse(value, true, out alignment) && Enum.IsDefined(typeof(TextAlignment), alignment))
+                            style.Alignment = alignment;
                         break;
                 }
             }
+            return style;
         }
 
         private static double Pixels(string value, double fallback)
@@ -454,8 +527,7 @@ namespace TrackpadForceClick
                     byte.TryParse(channels[1], out green) && byte.TryParse(channels[2], out blue)) return Color.FromRgb(red, green, blue);
                 return null;
             }
-            try { return (Color)ColorConverter.ConvertFromString(value); }
-            catch (FormatException) { return null; }
+            return X.NamedColor(value);
         }
     }
 }

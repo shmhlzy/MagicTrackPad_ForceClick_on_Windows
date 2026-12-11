@@ -452,13 +452,19 @@ namespace TrackpadForceClick
             var elapsed = searchElapsed ?? Stopwatch.StartNew();
             try
             {
+                string settings = Path.Combine(directory, "desktop.ini");
+                bool hasSettings;
+                if (!PreviewFileAvailability.CanInspectFolderSettings(settings, out hasSettings))
+                {
+                    issue = SelectionIssue.PickerLocationUnresolved;
+                    return true;
+                }
+                if (hasSettings && HasCustomizedItemNames(settings)) return false;
                 // DirectoryInfo uses the attributes returned by the file enumeration.
                 // Ask Shell to resolve names only for entries that could match the UIA caption.
                 foreach (FileSystemInfo entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
                 {
                     if (elapsed.ElapsedMilliseconds >= EnumerationBudgetMs) return true;
-                    if (String.Equals(entry.Name, "desktop.ini", StringComparison.OrdinalIgnoreCase) &&
-                        HasCustomizedItemNames(entry.FullName)) return false;
                     bool literalMatch = MatchesEitherName(entry.Name, rowName, nameColumn);
                     if (!literalMatch && !MatchesEitherName(Path.GetFileNameWithoutExtension(entry.Name), rowName, nameColumn) &&
                         !CanHaveLocalizedDisplayName(entry)) continue;

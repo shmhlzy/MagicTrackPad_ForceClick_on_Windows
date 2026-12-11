@@ -21,7 +21,7 @@ namespace TrackpadForceClick
                     string clean = Clean(custom);
                     string date = DatePattern(clean);
                     if (date != null) return Date(number, date1904).ToString(date, culture);
-                    return string.IsNullOrEmpty(clean) || clean.Equals("General", StringComparison.OrdinalIgnoreCase) || clean.IndexOf('@') >= 0
+                    return string.IsNullOrEmpty(clean) || clean.Equals("General", StringComparison.OrdinalIgnoreCase)
                         ? value : number.ToString(clean, culture);
                 }
                 switch (id)
@@ -73,12 +73,15 @@ namespace TrackpadForceClick
         {
             var result = new StringBuilder();
             bool quoted = false;
+            int sections = 1;
             for (int i = 0; i < format.Length; i++)
             {
                 char c = format[i];
                 if (c == '"') quoted = !quoted;
                 if (c == '\\' && i + 1 < format.Length) { result.Append(c).Append(format[++i]); continue; }
                 if (!quoted && (c == '_' || c == '*')) { if (i + 1 < format.Length) i++; continue; }
+                if (!quoted && c == ';' && ++sections == 4) break;
+                if (!quoted && c == '@') return string.Empty;
                 if (!quoted && c == '[')
                 {
                     int end = format.IndexOf(']', i + 1);
@@ -113,6 +116,14 @@ namespace TrackpadForceClick
                 if (c == ';') break;
                 if (i + 5 <= format.Length && string.Compare(format, i, "AM/PM", 0, 5, StringComparison.OrdinalIgnoreCase) == 0)
                 { pattern.Append("tt"); i += 4; date = true; continue; }
+                if (c == '0' && i >= 2 && format[i - 1] == '.' && char.ToLowerInvariant(format[i - 2]) == 's')
+                {
+                    int end = i + 1;
+                    while (end < format.Length && format[end] == '0') end++;
+                    pattern.Append('f', Math.Min(end - i, 7));
+                    i = end - 1;
+                    continue;
+                }
                 char field = char.ToLowerInvariant(c);
                 if (field == 'y' || field == 'm' || field == 'd' || field == 'h' || field == 's')
                 {

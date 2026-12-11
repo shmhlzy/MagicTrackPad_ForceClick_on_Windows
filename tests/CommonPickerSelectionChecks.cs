@@ -102,6 +102,11 @@ namespace TrackpadForceClick
                     "Search scope decodes its folder without treating an escaped comma or ampersand as syntax.");
                 Assert(PickerSearchSelection.SearchScope(scopeUri + ",include,nonrecursive", out recursive) == directory && !recursive,
                     "An explicitly nonrecursive scope must not look in descendant folders.");
+                Assert(PickerSearchSelection.SearchScope(scopeUri.Replace("crumb=location:", "crumb=location%3A"), out recursive) == directory,
+                    "Windows can escape the separator of a location crumb.");
+                Assert(PickerSearchSelection.NarrowResultDirectory(@"Reports (2026) (C:\Parent (work))") == @"C:\Parent (work)\Reports (2026)" &&
+                    PickerSearchSelection.NarrowResultDirectory("Reports (relative)") == null,
+                    "a compact location must contain an absolute parent and a valid child name");
                 Assert(PickerSearchSelection.SearchScope(scopeUri + "&crumb=location:" + Uri.EscapeDataString(folderPath), out recursive) == null &&
                     PickerSearchSelection.SearchScope(scopeUri + ",exclude,recursive", out recursive) == null,
                     "The fallback requires one verified include location.");
@@ -141,7 +146,7 @@ namespace TrackpadForceClick
                 if (Directory.Exists(folderPath)) Directory.Delete(folderPath);
                 Directory.Delete(directory);
             }
-            return 38;
+            return 40;
         }
 
         private static void CheckAddress(string text, string expected)

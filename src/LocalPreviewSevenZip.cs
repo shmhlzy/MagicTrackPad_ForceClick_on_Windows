@@ -91,10 +91,9 @@ namespace TrackpadForceClick
             // The technical listing preserves names outside the Windows ANSI code page.
             bool prefersSevenZip = extension.Equals(".7z", StringComparison.OrdinalIgnoreCase) ||
                 extension.Equals(".rar", StringComparison.OrdinalIgnoreCase);
-            string sevenZip = prefersSevenZip ? SevenZipPath() : null;
+            string sevenZip = SevenZipPath();
             string tar = SystemTarPath();
-            Func<bool> viaSevenZip = () => ReadWithSevenZip(path, entries, token,
-                prefersSevenZip ? sevenZip : SevenZipPath());
+            Func<bool> viaSevenZip = () => ReadWithSevenZip(path, entries, token, sevenZip);
             if (tar == null) complete = viaSevenZip();
             else
             {
@@ -103,7 +102,8 @@ namespace TrackpadForceClick
                     return RunListing(tar, "-tvf " + Preview.QuoteItemPath(path) + " --numeric-owner",
                         Encoding.GetEncoding((int)GetACP()), path, false, token, line => AddTarEntry(line, entries));
                 };
-                complete = sevenZip != null ? ReadWithFallback(viaSevenZip, viaTar) : ReadWithFallback(viaTar, viaSevenZip);
+                complete = sevenZip == null ? viaTar() : prefersSevenZip ?
+                    ReadWithFallback(viaSevenZip, viaTar) : ReadWithFallback(viaTar, viaSevenZip);
             }
 
             foreach (Entry entry in entries)

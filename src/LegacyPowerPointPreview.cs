@@ -23,6 +23,7 @@ namespace TrackpadForceClick
         private const int SlideList = 4080, UserEdit = 4085, CurrentUser = 4086, PersistDirectory = 6002;
         private const int BlipStore = 0xf001, Group = 0xf003, Shape = 0xf004, BlipEntry = 0xf007, GroupRect = 0xf009;
         private const int Sp = 0xf00a, Options = 0xf00b, Textbox = 0xf00d, ChildAnchor = 0xf00f, ClientAnchor = 0xf010;
+        private const int TextLimit = 26000;
         private static readonly Encoding Ansi = Encoding.GetEncoding(1252);
         private static readonly CultureInfo Culture = CultureInfo.CurrentCulture;
 
@@ -37,7 +38,7 @@ namespace TrackpadForceClick
         private sealed class TextBlock
         {
             internal string Value;
-            internal int Kind;
+            internal int Kind, SourceLength;
             internal Record Style;
         }
 
@@ -89,7 +90,7 @@ namespace TrackpadForceClick
         private List<TextBlock> outline;
         private byte[] pictureStream;
         private bool pictureStreamRead;
-        private int remainingShapes = 460, remainingText = 26000;
+        private int remainingShapes = 460, remainingText = TextLimit;
         private double width = 960, height = 720, fallbackY;
         private readonly StringBuilder text = new StringBuilder();
 
@@ -262,8 +263,7 @@ namespace TrackpadForceClick
                 if (!group.Bounds.IsEmpty && !group.GroupCoordinates.IsEmpty && group.GroupCoordinates.Width > 0 && group.GroupCoordinates.Height > 0)
                 {
                     Rect local = group.GroupCoordinates, destination = group.Bounds;
-                    double x = X.Clamp(destination.Width / local.Width, .001, 200);
-                    double y = X.Clamp(destination.Height / local.Height, .001, 200);
+                    double x = destination.Width / local.Width, y = destination.Height / local.Height;
                     var transform = new Matrix(x, 0, 0, y, destination.X - local.X * x, destination.Y - local.Y * y);
                     transform.Append(matrix);
                     matrix = transform;
@@ -293,11 +293,17 @@ namespace TrackpadForceClick
             Record sp = Child(record, Sp);
             if (sp.Length >= 8) { style.Kind = sp.Instance; style.Flags = B.I32(data, sp.Start + 4); }
             Record anchor = Child(record, ClientAnchor);
-            if (!anchor.Exists) anchor = Child(record, ChildAnchor);
             if (anchor.Length == 8)
                 style.Bounds = Bounds((short)B.U16(data, anchor.Start + 2), (short)B.U16(data, anchor.Start),
                     (short)B.U16(data, anchor.Start + 4), (short)B.U16(data, anchor.Start + 6));
-            if (anchor.Length == 16) style.Bounds = WideBounds(anchor);
+            else if (anchor.Length == 16)
+                style.Bounds = Bounds(B.I32(data, anchor.Start + 4), B.I32(data, anchor.Start),
+                    B.I32(data, anchor.Start + 8), B.I32(data, anchor.Start + 12));
+            else if (!anchor.Exists)
+            {
+                Record child = Child(record, ChildAnchor);
+                if (child.Length == 16) style.Bounds = WideBounds(child);
+            }
             Record local = Child(record, GroupRect);
             if (local.Length == 16) style.GroupCoordinates = WideBounds(local);
             style.Text = Child(record, Textbox);
@@ -330,8 +336,6 @@ namespace TrackpadForceClick
 
         private static Rect Bounds(int left, int top, int right, int bottom)
         {
-            if (Math.Abs((long)left) > 240000 || Math.Abs((long)top) > 240000 ||
-                Math.Abs((long)right) > 240000 || Math.Abs((long)bottom) > 240000) return Rect.Empty;
             return new Rect(new Point(left / 6d, top / 6d), new Point(right / 6d, bottom / 6d));
         }
 
@@ -392,9 +396,12 @@ namespace TrackpadForceClick
 
         private double PaintText(DrawingContext draw, Rect box, TextBlock block, int anchor)
         {
-            drawnText.Add(block);
-            if (string.IsNullOrWhiteSpace(block.Value)) return 0;
-            text.AppendLine(block.Value.Replace('\r', '\n').Replace('\v', '\n'));
+            if (!drawnText.Add(block) || string.IsNullOrWhiteSpace(block.Value)) return 0;
+            int characterCount = Math.Min(block.Value.Length, TextLimit - text.Length - Environment.NewLine.Length);
+            if (characterCount <= 0) return 0;
+            if (characterCount < block.Value.Length && char.IsHighSurrogate(block.Value[characterCount - 1])) characterCount--;
+            if (characterCount == 0) return 0;
+            text.AppendLine(block.Value.Substring(0, characterCount).Replace('\r', '\n').Replace('\v', '\n'));
             var paragraphs = new List<TextParagraph>();
             var runs = new List<TextRun>();
             ReadTextStyles(block, paragraphs, runs);
@@ -403,10 +410,11 @@ namespace TrackpadForceClick
             var lines = new List<FormattedText>();
             double total = 0;
             int start = 0, paragraphIndex = 0;
-            while (start < block.Value.Length && total < box.Height && lines.Count < 80)
+            while (start < characterCount && total < box.Height && lines.Count < 80)
             {
-                int end = block.Value.IndexOf('\r', start);
-                if (end < 0) end = block.Value.Length;
+                token.ThrowIfCancellationRequested();
+                int end = block.Value.IndexOf('\r', start, characterCount - start);
+                if (end < 0) end = characterCount;
                 while (paragraphIndex < paragraphs.Count && paragraphs[paragraphIndex].End <= start) paragraphIndex++;
                 TextParagraph style = paragraphIndex < paragraphs.Count ? paragraphs[paragraphIndex] : null;
                 string prefix = style != null && style.Bullet ? style.Symbol + "  " : string.Empty;
@@ -463,7 +471,8 @@ namespace TrackpadForceClick
                 else if (current != null && (entry.Type == TextChars || entry.Type == TextBytes) && remainingText > 0)
                 {
                     bool wide = entry.Type == TextChars;
-                    int count = Math.Min(Math.Min(6000, remainingText), wide ? entry.Length / 2 : entry.Length);
+                    current.SourceLength = wide ? entry.Length / 2 : entry.Length;
+                    int count = Math.Min(Math.Min(6000, remainingText), current.SourceLength);
                     current.Value = (wide ? Encoding.Unicode : Ansi).GetString(data, entry.Start, count * (wide ? 2 : 1)).TrimEnd('\0');
                     remainingText -= count;
                 }
@@ -476,7 +485,7 @@ namespace TrackpadForceClick
         {
             if (!block.Style.Exists) return;
             var cursor = new PropertyCursor(block.Style);
-            int cap = block.Value.Length + 1;
+            int cap = block.SourceLength + 1;
             try
             {
                 int end = 0;
@@ -531,8 +540,9 @@ namespace TrackpadForceClick
         private BitmapSource Image(int id)
         {
             BitmapSource output;
-            if (id < 1 || id > blips.Count || pictures.Count >= 18) return null;
+            if (id < 1 || id > blips.Count) return null;
             if (pictures.TryGetValue(id, out output)) return output;
+            if (pictures.Count >= 18) return null;
             Record entry = blips[id - 1];
             if (entry.Length >= 36)
             {
