@@ -13,7 +13,7 @@ namespace TrackpadForceClick
     {
         None, ProviderPending, ViewPending, SelectionPending, ItemChanged,
         Editing, Blank, Multiple, NotFileSystem, Missing, CoveredItemPending, AmbiguousPickerItem, PickerLocationUnresolved,
-        PickerSearchUnresolved
+        PickerSearchUnresolved, PickerSearchBudgetExceeded
     }
 
     internal static class SelectionWakeRetry
@@ -46,6 +46,7 @@ namespace TrackpadForceClick
                 case SelectionIssue.NotFileSystem: return "当前选项不是文件系统项目";
                 case SelectionIssue.PickerLocationUnresolved: return "无法确认选择器当前位置的文件路径";
                 case SelectionIssue.PickerSearchUnresolved: return "无法核实选择器中这条搜索结果的文件路径";
+                case SelectionIssue.PickerSearchBudgetExceeded: return "搜索范围较大，无法在本次深按内核实这条路径";
                 case SelectionIssue.Missing: return "文件或文件夹当前不可访问";
                 case SelectionIssue.AmbiguousPickerItem: return "无法唯一确认选择器中的文件或文件夹";
                 default: return "未取得当前选项";

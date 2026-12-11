@@ -500,6 +500,38 @@ namespace TrackpadForceClick
                 String.Equals(candidate, nameColumn, StringComparison.OrdinalIgnoreCase));
         }
 
+        // System.ItemPathDisplay is the Shell's localized path for a physical folder.
+        internal static string DirectoryDisplayPath(string directory)
+        {
+            const uint fastPropertiesOnly = 8;
+            Guid iid = typeof(IPropertyStore).GUID;
+            IPropertyStore store;
+            if (SHGetPropertyStoreFromParsingName(directory, IntPtr.Zero, fastPropertiesOnly, ref iid, out store) != 0 || store == null)
+                return null;
+            var key = new PropertyKey { Format = new Guid("E3E0584C-B788-4A5A-BB20-7F5A44C9ACDD"), Id = 7 };
+            var value = new PropertyValue();
+            try
+            {
+                int status = store.GetValue(ref key, out value);
+                if (status != 0 || value.Pointer == IntPtr.Zero) return null;
+                if (value.Type == 31) return Marshal.PtrToStringUni(value.Pointer); // VT_LPWSTR
+                return value.Type == 8 ? Marshal.PtrToStringBSTR(value.Pointer) : null;
+            }
+            finally
+            {
+                PropVariantClear(ref value);
+                Release(store);
+            }
+        }
+
+        internal static string DirectoryDisplayName(string directory)
+        {
+            IShellItem item = FromParsingName(directory);
+            if (item == null) return null;
+            try { return ReadDisplayName(item, NormalDisplayName); }
+            finally { Release(item); }
+        }
+
         private static bool IsSingleNamespaceId(string value, out Guid id)
         {
             if (value.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)) value = value.Substring(6);
@@ -583,6 +615,30 @@ namespace TrackpadForceClick
         {
             [PreserveSig] int Next(uint requested, [MarshalAs(UnmanagedType.Interface)] out IShellItem item, out uint read);
         }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PropertyKey { internal Guid Format; internal uint Id; }
+
+        [StructLayout(LayoutKind.Explicit, Size = 24)]
+        private struct PropertyValue
+        {
+            [FieldOffset(0)] internal ushort Type;
+            [FieldOffset(8)] internal IntPtr Pointer;
+        }
+
+        [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IPropertyStore
+        {
+            void GetCount();
+            void GetAt();
+            [PreserveSig] int GetValue(ref PropertyKey key, out PropertyValue value);
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern int SHGetPropertyStoreFromParsingName(string path, IntPtr context, uint flags, ref Guid iid,
+            [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+        [DllImport("ole32.dll", ExactSpelling = true)]
+        private static extern int PropVariantClear(ref PropertyValue value);
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern int SHCreateItemFromParsingName(string path, IntPtr context, ref Guid iid,

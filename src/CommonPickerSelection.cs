@@ -431,7 +431,7 @@ namespace TrackpadForceClick
         }
 
         internal static ShellPreviewItem FindUniqueItem(string directory, string rowName, string nameColumn,
-            out SelectionIssue issue, Stopwatch searchElapsed = null)
+            out SelectionIssue issue, Stopwatch searchElapsed = null, List<string> children = null, int childLimit = 0)
         {
             if (String.Equals(directory, PickerShellLocation.DesktopNamespace, StringComparison.Ordinal))
                 return PickerShellLocation.FindNamespaceItem(directory, rowName, nameColumn, out issue);
@@ -439,12 +439,30 @@ namespace TrackpadForceClick
             directory = CanonicalPath(directory);
             if (directory == null || (String.IsNullOrEmpty(rowName) && String.IsNullOrEmpty(nameColumn))) return null;
             ShellPreviewItem item;
-            return TryFindInFileSystem(directory, rowName, nameColumn, out item, out issue, searchElapsed) ? item :
-                FindInCustomizedFolder(directory, rowName, nameColumn, out issue, searchElapsed);
+            if (TryFindInFileSystem(directory, rowName, nameColumn, out item, out issue, searchElapsed, children, childLimit))
+                return item;
+
+            item = FindInCustomizedFolder(directory, rowName, nameColumn, out issue, searchElapsed);
+            if (children == null || (item == null && issue != SelectionIssue.Missing)) return item;
+
+            // Shell's customized view can hide physical subdirectories. Use the
+            // filesystem list when the fast pass did not finish its enumeration.
+            children.Clear();
+            var elapsed = searchElapsed ?? Stopwatch.StartNew();
+            foreach (string child in Directory.EnumerateDirectories(directory))
+            {
+                if (children.Count >= childLimit || elapsed.ElapsedMilliseconds >= EnumerationBudgetMs)
+                {
+                    issue = SelectionIssue.PickerSearchBudgetExceeded;
+                    return null;
+                }
+                children.Add(child);
+            }
+            return item;
         }
 
         private static bool TryFindInFileSystem(string directory, string rowName, string nameColumn,
-            out ShellPreviewItem item, out SelectionIssue issue, Stopwatch searchElapsed)
+            out ShellPreviewItem item, out SelectionIssue issue, Stopwatch searchElapsed, List<string> children, int childLimit)
         {
             item = null;
             issue = SelectionIssue.ViewPending;
@@ -465,6 +483,15 @@ namespace TrackpadForceClick
                 foreach (FileSystemInfo entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
                 {
                     if (elapsed.ElapsedMilliseconds >= EnumerationBudgetMs) return true;
+                    if (children != null && entry is DirectoryInfo)
+                    {
+                        if (children.Count >= childLimit)
+                        {
+                            issue = SelectionIssue.PickerSearchBudgetExceeded;
+                            return true;
+                        }
+                        children.Add(entry.FullName);
+                    }
                     bool literalMatch = MatchesEitherName(entry.Name, rowName, nameColumn);
                     if (!literalMatch && !MatchesEitherName(Path.GetFileNameWithoutExtension(entry.Name), rowName, nameColumn) &&
                         !CanHaveLocalizedDisplayName(entry)) continue;

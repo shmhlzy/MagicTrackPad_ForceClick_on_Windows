@@ -92,7 +92,7 @@ namespace TrackpadForceClick
                     {
                         string state = grouped ? "grouped" : "ungrouped";
                         File.WriteAllText(request, state);
-                        Wait(delegate { return File.Exists(response) && File.ReadAllText(response) == state; }, 2500,
+                        Wait(delegate { return ReadFixtureSignal(response) == state; }, 2500,
                             "The fixture could not set search grouping to " + state + ".");
                         AutomationElement row = null;
                         Wait(delegate {
@@ -106,6 +106,8 @@ namespace TrackpadForceClick
                         VerifySearchResult(dialog, root, FindRow(scope, duplicate), null, SelectionIssue.AmbiguousPickerItem);
                         Console.WriteLine("Verified {0} picker, {1} search results, exact nested path and ambiguous duplicates", mode, state);
                     }
+
+                    if (mode == "open") VerifySearchPathColumn(dialog, root, request, response, directory, duplicate);
                 }
                 finally
                 {
@@ -119,6 +121,46 @@ namespace TrackpadForceClick
                     File.Delete(submit);
                 }
             }
+        }
+
+        private static void VerifySearchPathColumn(IntPtr dialog, AutomationElement root, string request, string response,
+            string directory, string path)
+        {
+            File.WriteAllText(request, "path-column");
+            Wait(() => ReadFixtureSignal(response) == "path-column", 2500,
+                "The fixture could not display the search result folder column.");
+            AutomationElement match = null;
+            string search = "search-ms:query=fixture&crumb=location:" + Uri.EscapeDataString(directory);
+            Wait(delegate {
+                var view = root.FindFirst(TreeScope.Descendants, ById("listview"));
+                if (view == null) return false;
+                string name = Path.GetFileName(path), stem = Path.GetFileNameWithoutExtension(path);
+                var condition = new AndCondition(itemType, new OrCondition(
+                    new PropertyCondition(AutomationElement.NameProperty, name), new PropertyCondition(AutomationElement.NameProperty, stem)));
+                var rows = view.FindAll(TreeScope.Descendants, condition);
+                foreach (AutomationElement row in rows)
+                {
+                    string folder = PickerSearchSelection.ResultDirectory(row);
+                    if (folder == null) continue;
+                    SelectionIssue issue;
+                    var item = PickerSearchSelection.FindItem(search, folder, name, null, out issue);
+                    if (item != null && String.Equals(item.FilePath, path, StringComparison.OrdinalIgnoreCase))
+                    { match = row; break; }
+                }
+                return match != null;
+            }, 3000, "The search result row did not expose its folder path.");
+            VerifySearchResult(dialog, root, match, path, SelectionIssue.None);
+            Console.WriteLine("Verified an exact path from the folder column for an otherwise ambiguous search result.");
+        }
+
+        private static string ReadFixtureSignal(string path)
+        {
+            try
+            {
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var reader = new StreamReader(stream)) return reader.ReadToEnd();
+            }
+            catch (IOException) { return null; }
         }
 
         private static bool IsGroupedSearchRow(AutomationElement row)
@@ -207,8 +249,7 @@ namespace TrackpadForceClick
                 if (!submitted)
                 {
                     long handle;
-                    try { if (!Int64.TryParse(File.ReadAllText(control + ".submit"), out handle)) return; }
-                    catch (IOException) { return; }
+                    if (!Int64.TryParse(ReadFixtureSignal(control + ".submit"), out handle)) return;
                     IntPtr input = new IntPtr(handle);
                     IntPtr owner = Native.GetAncestor(input, 2);
                     if (!Native.OwnedBy(input, Process.GetCurrentProcess().Id) || Native.ClassName(owner) != Preview.CommonDialogClass) return;
@@ -217,10 +258,9 @@ namespace TrackpadForceClick
                     submitted = Native.PostMessage(input, 0x0100, new IntPtr(13), new IntPtr(0x1c0001)) &&
                         Native.PostMessage(input, 0x0101, new IntPtr(13), new IntPtr(unchecked((int)0xc01c0001)));
                 }
-                string requested;
-                try { requested = File.ReadAllText(control + ".group"); }
-                catch (IOException) { return; }
-                if (requested == last || (requested != "grouped" && requested != "ungrouped")) return;
+                string requested = ReadFixtureSignal(control + ".group");
+                bool pathColumn = requested == "path-column";
+                if (requested == last || (!pathColumn && requested != "grouped" && requested != "ungrouped")) return;
                 Guid service = new Guid("CDE725B0-CCC9-4519-917E-325D72FAB4CE"); // SID_SFolderView
                 Guid type = typeof(IFixtureFolderView).GUID;
                 var provider = dialog as IFixtureServiceProvider;
@@ -235,8 +275,16 @@ namespace TrackpadForceClick
                         key.Id = 10; // System.ItemNameDisplay
                     }
                     const uint noGrouping = 0x100000;
-                    if (view.SetCurrentFolderFlags(noGrouping, requested == "ungrouped" ? noGrouping : 0) < 0 ||
+                    if (view.SetCurrentFolderFlags(noGrouping, requested == "grouped" ? 0 : noGrouping) < 0 ||
                         view.SetGroupBy(ref key, true) < 0) return;
+                    if (pathColumn)
+                    {
+                        var columns = view as IFixtureColumnManager;
+                        if (columns == null || view.SetCurrentViewMode(4) < 0 || columns.SetColumns(new[] {
+                            new FixturePropertyKey { Format = new Guid("B725F130-47EF-101A-A5F1-02608C9EEBAC"), Id = 10 },
+                            new FixturePropertyKey { Format = new Guid("DABD30ED-0043-4789-A7F8-D013A4736622"), Id = 100 }
+                        }, 2) < 0) return;
+                    }
                     last = requested;
                     File.WriteAllText(control + ".result", requested);
                 }
@@ -260,13 +308,22 @@ namespace TrackpadForceClick
         [ComImport, Guid("1AF3A467-214F-4298-908E-06B03E0B39F9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IFixtureFolderView
         {
-            void GetCurrentViewMode(); void SetCurrentViewMode(); void GetFolder(); void Item(); void ItemCount();
+            void GetCurrentViewMode();
+            [PreserveSig] int SetCurrentViewMode(uint mode);
+            void GetFolder(); void Item(); void ItemCount();
             void Items(); void GetSelectionMarkedItem(); void GetFocusedItem(); void GetItemPosition(); void GetSpacing();
             void GetDefaultSpacing(); void GetAutoArrange(); void SelectItem(); void SelectAndPositionItems();
             [PreserveSig] int SetGroupBy(ref FixturePropertyKey key, [MarshalAs(UnmanagedType.Bool)] bool ascending);
             void GetGroupBy(); void SetViewProperty(); void GetViewProperty(); void SetTileViewProperties();
             void SetExtendedTileViewProperties(); void SetText();
             [PreserveSig] int SetCurrentFolderFlags(uint mask, uint flags);
+        }
+
+        [ComImport, Guid("D8EC27BB-3F3B-4042-B10A-4ACFD924D453"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IFixtureColumnManager
+        {
+            void SetColumnInfo(); void GetColumnInfo(); void GetColumnCount(); void GetColumns();
+            [PreserveSig] int SetColumns([MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] FixturePropertyKey[] columns, uint count);
         }
     }
 }

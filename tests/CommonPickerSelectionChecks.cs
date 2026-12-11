@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 
@@ -81,6 +83,18 @@ namespace TrackpadForceClick
                 Assert(virtualMatch == null && issue == SelectionIssue.NotFileSystem,
                     "Shell namespace aliases cannot stand in for a physical directory.");
 
+                var children = new List<string>();
+                var searchedFile = CommonPickerSelection.FindUniqueItem(directory, Path.GetFileName(filePath), null,
+                    out issue, Stopwatch.StartNew(), children, 1);
+                Assert(searchedFile != null && issue == SelectionIssue.None && children.Count == 1 &&
+                    String.Equals(children[0], folderPath, StringComparison.OrdinalIgnoreCase),
+                    "A search collects the actual subdirectories during its item lookup.");
+                children.Clear();
+                searchedFile = CommonPickerSelection.FindUniqueItem(directory, Path.GetFileName(filePath), null,
+                    out issue, Stopwatch.StartNew(), children, 0);
+                Assert(searchedFile == null && issue == SelectionIssue.PickerSearchBudgetExceeded && children.Count == 0,
+                    "An incomplete subtree cannot justify using an apparent match.");
+
                 File.WriteAllText(linkPath, "");
                 var shortcut = CommonPickerSelection.FindUniqueItem(directory, Path.GetFileName(linkPath), null, out issue);
                 Assert(shortcut != null && String.Equals(shortcut.FilePath, linkPath, StringComparison.OrdinalIgnoreCase),
@@ -134,6 +148,11 @@ namespace TrackpadForceClick
                 var customized = CommonPickerSelection.FindUniqueItem(directory, Path.GetFileName(filePath), null, out issue);
                 Assert(customized != null && String.Equals(customized.FilePath, filePath, StringComparison.OrdinalIgnoreCase),
                     "A directory with per-child localized captions must retain the full Shell fallback.");
+                children.Clear();
+                customized = CommonPickerSelection.FindUniqueItem(directory, Path.GetFileName(filePath), null,
+                    out issue, Stopwatch.StartNew(), children, 2);
+                Assert(customized != null && issue == SelectionIssue.None && children.Count == 2,
+                    "The customized Shell lookup still collects physical children with their own names.");
             }
             finally
             {
@@ -146,7 +165,7 @@ namespace TrackpadForceClick
                 if (Directory.Exists(folderPath)) Directory.Delete(folderPath);
                 Directory.Delete(directory);
             }
-            return 40;
+            return 43;
         }
 
         private static void CheckAddress(string text, string expected)
