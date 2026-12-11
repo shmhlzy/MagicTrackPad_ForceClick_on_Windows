@@ -182,8 +182,8 @@ namespace TrackpadForceClick
             SelectionIssue issue;
             if (target.CommonPicker)
             {
-                target.PickerPreparedDirectory = CommonPickerSelection.WarmDirectory(target);
-                if (target.PickerPreparedDirectory == null) return null;
+                target.PickerPreparedLocation = CommonPickerSelection.WarmLocation(target);
+                if (target.PickerPreparedLocation == null) return null;
                 AutomationElement editor;
                 return FindItem(target, out issue, out editor);
             }
@@ -263,7 +263,7 @@ namespace TrackpadForceClick
             var row = RefreshCachedItem(target, cachedItem, requireSelection: false);
             if (row == null)
             {
-                target.PickerPreparedDirectory = null;
+                target.PickerPreparedLocation = null;
                 AutomationElement editor;
                 row = FindItem(target, out issue, out editor);
             }
@@ -477,17 +477,23 @@ namespace TrackpadForceClick
 
         internal static string NameColumn(AutomationElement item)
         {
+            return ColumnValue(item, "System.ItemNameDisplay");
+        }
+
+        internal static string ColumnValue(AutomationElement item, string property)
+        {
             var cell = item.FindFirst(TreeScope.Descendants,new PropertyCondition(
-                AutomationElement.AutomationIdProperty,"System.ItemNameDisplay"));
+                AutomationElement.AutomationIdProperty,property));
             if (cell == null) return null;
             // The cell's Name can be the localized column caption ("名称").
-            // Only use a value or displayed text from inside that named column.
+            // Only use the value or displayed text from that named column.
             object valuePattern;
             if (cell.TryGetCurrentPattern(ValuePattern.Pattern,out valuePattern))
             {
                 string value = ((ValuePattern)valuePattern).Current.Value;
                 if (!string.IsNullOrWhiteSpace(value)) return value;
             }
+            if (cell.Current.ControlType == ControlType.Text) return cell.Current.Name;
             var text = cell.FindFirst(TreeScope.Descendants,new PropertyCondition(
                 AutomationElement.ControlTypeProperty,ControlType.Text));
             return text == null ? null : text.Current.Name;

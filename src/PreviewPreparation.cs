@@ -12,7 +12,8 @@ namespace TrackpadForceClick
     internal enum SelectionIssue
     {
         None, ProviderPending, ViewPending, SelectionPending, ItemChanged,
-        Editing, Blank, Multiple, NotFileSystem, Missing, CoveredItemPending, AmbiguousPickerItem, PickerLocationUnresolved
+        Editing, Blank, Multiple, NotFileSystem, Missing, CoveredItemPending, AmbiguousPickerItem, PickerLocationUnresolved,
+        PickerSearchUnresolved
     }
 
     internal static class SelectionWakeRetry
@@ -44,6 +45,7 @@ namespace TrackpadForceClick
                 case SelectionIssue.Multiple: return "当前选中了多个项目";
                 case SelectionIssue.NotFileSystem: return "当前选项不是文件系统项目";
                 case SelectionIssue.PickerLocationUnresolved: return "无法确认选择器当前位置的文件路径";
+                case SelectionIssue.PickerSearchUnresolved: return "无法核实选择器中这条搜索结果的文件路径";
                 case SelectionIssue.Missing: return "文件或文件夹当前不可访问";
                 case SelectionIssue.AmbiguousPickerItem: return "无法唯一确认选择器中的文件或文件夹";
                 default: return "未取得当前选项";
@@ -70,7 +72,7 @@ namespace TrackpadForceClick
         internal bool Desktop;
         internal bool CommonPicker;
         internal System.Windows.Rect PickerRowBounds = System.Windows.Rect.Empty;
-        internal string PickerPreparedDirectory;
+        internal string PickerPreparedLocation;
         internal bool DesktopFromPointer, DesktopItemSelected;
         internal bool ExplorerFromPointer, ExplorerItemSelected, ExplorerSelectSent;
         internal bool UnchangedInlineRename;
@@ -145,7 +147,7 @@ namespace TrackpadForceClick
         {
             pickerWorker.Enqueue(delegate {
                 if (Native.GetForegroundWindow() == target.Foreground)
-                    CommonPickerSelection.WarmDirectory(target);
+                    CommonPickerSelection.WarmLocation(target);
             }, false);
         }
 
@@ -205,7 +207,7 @@ namespace TrackpadForceClick
                 {
                     bool same = snapshot.Foreground == start.Foreground && snapshot.Point == start.Point &&
                                 (snapshot.CommonPicker ? snapshot.ShellView == start.ShellView : snapshot.Hit == start.Hit);
-                    snapshot.PickerPreparedDirectory = same && item != null ? prefetchedTarget.PickerPreparedDirectory : null;
+                    snapshot.PickerPreparedLocation = same && item != null ? prefetchedTarget.PickerPreparedLocation : null;
                     if (same && item != null)
                     {
                         snapshot.HitImageBounds = prefetchedTarget.HitImageBounds;

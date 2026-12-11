@@ -13,7 +13,7 @@ using Microsoft.Win32;
 
 namespace TrackpadForceClick
 {
-    internal static class CommonPickerSmoke
+    internal static partial class CommonPickerSmoke
     {
         private const string InitialFileName = "unchanged-fixture-name.txt";
         private static readonly Condition itemType = new OrCondition(
@@ -656,14 +656,15 @@ namespace TrackpadForceClick
                 owner.Shown += delegate { owner.BeginInvoke((Action)delegate {
                     deadline.Start();
                     publish.Start();
-                    ShowDialog(mode, directory, owner.Handle);
+                    bool search = mode.StartsWith("search-", StringComparison.Ordinal);
+                    ShowDialog(search ? mode.Substring("search-".Length) : mode, directory, owner.Handle, search ? ready : null);
                     owner.Close();
                 }); };
                 Application.Run(owner);
             }
         }
 
-        private static void ShowDialog(string mode, string directory, IntPtr owner)
+        private static void ShowDialog(string mode, string directory, IntPtr owner, string searchControl = null)
         {
             bool save = mode == "save";
             bool folders = mode == "folder";
@@ -673,6 +674,11 @@ namespace TrackpadForceClick
             IShellItem folder = null;
             try
             {
+                if (searchControl != null)
+                {
+                    Guid fixtureId = Guid.NewGuid();
+                    dialog.SetClientGuid(ref fixtureId);
+                }
                 uint options;
                 dialog.GetOptions(out options);
                 dialog.SetOptions(options | 0x40 | (folders ? 0x20u : 0));
@@ -681,8 +687,12 @@ namespace TrackpadForceClick
                 dialog.SetFolder(folder);
                 dialog.SetTitle("TrackpadForceClick picker " + mode);
                 if (!folders) dialog.SetFileName(InitialFileName);
-                int result = dialog.Show(owner);
-                if (result != unchecked((int)0x800704C7)) Marshal.ThrowExceptionForHR(result);
+                using (var timer = CreateSearchGroupingTimer(dialog, searchControl))
+                {
+                    if (timer != null) timer.Start();
+                    int result = dialog.Show(owner);
+                    if (result != unchecked((int)0x800704C7)) Marshal.ThrowExceptionForHR(result);
+                }
             }
             finally
             {
@@ -730,6 +740,8 @@ namespace TrackpadForceClick
             void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string name);
             void GetFileName(out IntPtr name);
             void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string title);
+            void SetOkButtonLabel(); void SetFileNameLabel(); void GetResult(); void AddPlace(); void SetDefaultExtension(); void Close();
+            void SetClientGuid(ref Guid id);
         }
     }
 }

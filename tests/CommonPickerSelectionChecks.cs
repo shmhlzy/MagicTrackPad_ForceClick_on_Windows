@@ -54,6 +54,8 @@ namespace TrackpadForceClick
             string linkPath = Path.Combine(directory, "Trackpad Picker Collision.lnk");
             string sameCaptionFolder = Path.Combine(directory, "Trackpad Picker Collision");
             string settingsPath = Path.Combine(directory, "desktop.ini");
+            string searchPath = Path.Combine(folderPath, "Trackpad Picker Search Result.txt");
+            string duplicatePath = Path.Combine(directory, Path.GetFileName(searchPath));
             Directory.CreateDirectory(directory);
             try
             {
@@ -91,6 +93,38 @@ namespace TrackpadForceClick
                     collision != null && String.Equals(collision.FilePath, sameCaptionFolder, StringComparison.OrdinalIgnoreCase),
                     "A hidden extension must not make a file indistinguishable from a folder.");
 
+                File.WriteAllText(searchPath, "Nested search fixture");
+                string scopeUri = "search-ms:query=trackpad&crumb=location:" + Uri.EscapeDataString(directory);
+                string encodedParent = @"C:\Fixtures, More & Space";
+                bool recursive;
+                Assert(PickerSearchSelection.SearchScope("search-ms:displayname=Results&crumb=location:" +
+                    Uri.EscapeDataString(encodedParent) + ",include,recursive", out recursive) == encodedParent && recursive,
+                    "Search scope decodes its folder without treating an escaped comma or ampersand as syntax.");
+                Assert(PickerSearchSelection.SearchScope(scopeUri + ",include,nonrecursive", out recursive) == directory && !recursive,
+                    "An explicitly nonrecursive scope must not look in descendant folders.");
+                Assert(PickerSearchSelection.SearchScope(scopeUri + "&crumb=location:" + Uri.EscapeDataString(folderPath), out recursive) == null &&
+                    PickerSearchSelection.SearchScope(scopeUri + ",exclude,recursive", out recursive) == null,
+                    "The fallback requires one verified include location.");
+                Assert(PickerSearchSelection.SearchScope("search-ms:query=" + Uri.EscapeDataString("&crumb=location:" + directory), out recursive) == null,
+                    "A path inside the query text provides no independent search scope.");
+
+                string resultName = Path.GetFileName(searchPath);
+                var result = PickerSearchSelection.FindItem(scopeUri, null, resultName, null, out issue);
+                Assert(result != null && String.Equals(result.FilePath, searchPath, StringComparison.OrdinalIgnoreCase) && issue == SelectionIssue.None,
+                    "A unique nested search result has its own path even if the picker exposes no location column. Status: " + issue);
+                result = PickerSearchSelection.FindItem(scopeUri + ",,nonrecursive", null, resultName, null, out issue);
+                Assert(result == null && issue == SelectionIssue.Missing, "A nested item outside the verified search scope must be excluded.");
+                File.WriteAllText(duplicatePath, "Same name in a different folder");
+                result = PickerSearchSelection.FindItem(scopeUri, null, resultName, null, out issue);
+                Assert(result == null && issue == SelectionIssue.AmbiguousPickerItem,
+                    "Two same-name results with no row location must be treated as ambiguous.");
+                result = PickerSearchSelection.FindItem(scopeUri, folderPath, resultName, null, out issue);
+                Assert(result != null && String.Equals(result.FilePath, searchPath, StringComparison.OrdinalIgnoreCase) && issue == SelectionIssue.None,
+                    "The actual row folder makes a result with a duplicate name unambiguous.");
+                result = PickerSearchSelection.FindItem(scopeUri + ",,nonrecursive", folderPath, resultName, null, out issue);
+                Assert(result == null && issue == SelectionIssue.PickerSearchUnresolved,
+                    "A row location conflicting with the active scope must be rejected.");
+
                 File.WriteAllText(settingsPath, "[LocalizedFileNames]\r\nAnother.ext=Custom caption\r\n", System.Text.Encoding.Unicode);
                 var customized = CommonPickerSelection.FindUniqueItem(directory, Path.GetFileName(filePath), null, out issue);
                 Assert(customized != null && String.Equals(customized.FilePath, filePath, StringComparison.OrdinalIgnoreCase),
@@ -98,6 +132,8 @@ namespace TrackpadForceClick
             }
             finally
             {
+                File.Delete(searchPath);
+                File.Delete(duplicatePath);
                 File.Delete(filePath);
                 File.Delete(linkPath);
                 File.Delete(settingsPath);
@@ -105,7 +141,7 @@ namespace TrackpadForceClick
                 if (Directory.Exists(folderPath)) Directory.Delete(folderPath);
                 Directory.Delete(directory);
             }
-            return 29;
+            return 38;
         }
 
         private static void CheckAddress(string text, string expected)

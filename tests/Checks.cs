@@ -305,6 +305,11 @@ namespace TrackpadForceClick
                     CommonPickerSmoke.Run();
                     return 0;
                 }
+                if (args.Length == 1 && args[0] == "--common-picker-search-smoke")
+                {
+                    CommonPickerSmoke.RunSearch();
+                    return 0;
+                }
                 if (args.Length == 1 && args[0] == "--common-picker-latency")
                 {
                     CommonPickerSmoke.RunLatency();
