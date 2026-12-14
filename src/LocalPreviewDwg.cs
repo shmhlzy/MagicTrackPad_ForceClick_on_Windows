@@ -58,7 +58,9 @@ namespace TrackpadForceClick
                     {
                         Debug.WriteLine(ex);
                         token.ThrowIfCancellationRequested();
-                        return Failure(deadline.IsCancellationRequested ? LocalPreviewIssue.DwgRenderTimeout : LocalPreviewIssue.DwgRenderFailed);
+                        if (deadline.IsCancellationRequested)
+                            return Failure(PreviewNetwork.IsReading ? LocalPreviewIssue.NetworkTimeout : LocalPreviewIssue.DwgRenderTimeout);
+                        return Failure(LocalPreviewIssue.DwgRenderFailed);
                     }
                     catch (InvalidDataException ex)
                     {

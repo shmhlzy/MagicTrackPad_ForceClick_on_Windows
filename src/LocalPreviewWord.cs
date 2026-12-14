@@ -66,6 +66,13 @@ namespace TrackpadForceClick
             return output;
         }
 
+        internal static LocalPreviewContent TimeoutPage(LocalPreviewContent page)
+        {
+            var result = WithPage(page, page.PageImage, WordPreviewState.Partial);
+            result.Summary = "Word · 详细排版超时，保留首页预览";
+            return result;
+        }
+
         private static LocalPreviewContent WithPage(LocalPreviewContent original, BitmapSource image, WordPreviewState state)
         {
             string summary = state == WordPreviewState.Preliminary ? "Word · 正在完善首页排版…" :

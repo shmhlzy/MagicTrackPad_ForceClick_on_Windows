@@ -192,8 +192,7 @@ namespace TrackpadForceClick
             double width = viewport.Number(40), height = viewport.Number(41), viewHeight = viewport.Number(45);
             // A parallel top view has a planar transform and rectangular clipping.
             if (width <= Epsilon || height <= Epsilon || viewHeight <= Epsilon ||
-                Math.Abs(viewport.Number(16)) > Epsilon || Math.Abs(viewport.Number(26)) > Epsilon ||
-                viewport.Number(36, 1) <= 0 || (viewport.Integer(90) & (1 | 2 | 4 | 65536)) != 0)
+                !CadModelView.IsTopView(viewport.Number(16), viewport.Number(26), viewport.Number(36, 1)) || (viewport.Integer(90) & (1 | 2 | 4 | 65536)) != 0)
                 return false;
             Point center = viewport.Point(10), target = viewport.Point(17), viewCenter = viewport.Point(12);
             placement.Translate(-target.X, -target.Y);
@@ -300,10 +299,11 @@ namespace TrackpadForceClick
             Matrix basis = Matrix.Identity;
             basis.Translate(-block.BasePoint.X, -block.BasePoint.Y);
             basis.Scale(record.Number(41, 1), record.Number(42, 1));
-            for (int row = 0; row < rows && visits < DrawingLimit; row++)
-            for (int col = 0; col < columns && visits < DrawingLimit; col++)
+            for (int row = 0; row < rows; row++)
+            for (int col = 0; col < columns; col++)
             {
                 token.ThrowIfCancellationRequested();
+                if (visits >= DrawingLimit) { partial = true; return; }
                 Matrix placement = basis;
                 placement.Translate(col * record.Number(44), row * record.Number(45));
                 placement.Rotate(record.Number(50));

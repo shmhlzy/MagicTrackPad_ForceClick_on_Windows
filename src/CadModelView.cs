@@ -24,13 +24,20 @@ namespace TrackpadForceClick
             return !double.IsNaN(value) && Math.Abs(value) <= 1e12;
         }
 
+        // The same direction vector may be stored at any positive scale.
+        internal static bool IsTopView(double dx, double dy, double dz)
+        {
+            return Valid(dx) && Valid(dy) && Valid(dz) && dz > 0 &&
+                Math.Abs(dx) <= dz * 1e-9 && Math.Abs(dy) <= dz * 1e-9;
+        }
+
         internal static CadModelView Create(double x, double y, double height, double aspect,
             double targetX, double targetY, double dx, double dy, double dz, double twistDegrees, int mode)
         {
             // A perspective, clipped or oblique view needs a 3D projection.
             if (!Valid(x) || !Valid(y) || !Valid(height) || !Valid(aspect) || !Valid(height * aspect) ||
-                !Valid(targetX) || !Valid(targetY) || !Valid(twistDegrees) || !Valid(dz) || dz <= 0 ||
-                !Valid(dx) || !Valid(dy) || Math.Abs(dx) > 1e-9 || Math.Abs(dy) > 1e-9 || (mode & 7) != 0 ||
+                !Valid(targetX) || !Valid(targetY) || !Valid(twistDegrees) ||
+                !IsTopView(dx, dy, dz) || (mode & 7) != 0 ||
                 height < 1e-6 || aspect < 0.05 || aspect > 20) return null;
 
             // ACadSharp supplies this placeholder for drawings with no authored view.

@@ -86,11 +86,23 @@ namespace TrackpadForceClick
             var content = raster.Image != null
                 ? Page(title, raster.Image, raster.Partial ? "部分图元未显示" : null)
                 : thumbnail == null ? Details(title, length, raster.Issue)
-                : Page(title, thumbnail, "仅显示内嵌缩略图 · " + (raster.Issue == LocalPreviewIssue.DwgTooLarge ? "图纸超过 128 MiB" :
-                    raster.Issue == LocalPreviewIssue.DwgRenderTimeout ? "高清重绘超时" : "未能高清重绘"));
+                : Page(title, thumbnail, "仅显示内嵌缩略图 · " + DwgFailureReason(raster.Issue));
             content.CadFooter = raster.Footer;
             if (raster.Image == null) content.Issue = raster.Issue;
             return content;
+        }
+
+        internal static string DwgFailureReason(LocalPreviewIssue issue)
+        {
+            switch (issue)
+            {
+                case LocalPreviewIssue.DwgTooLarge: return "图纸超过 128 MiB";
+                case LocalPreviewIssue.DwgRenderTimeout: return "高清重绘超时";
+                case LocalPreviewIssue.NetworkTimeout: return "网络读取超时";
+                case LocalPreviewIssue.NetworkUnavailable: return "网络位置不可用";
+                case LocalPreviewIssue.NetworkUnreadable: return "网络文件无法读取";
+                default: return "未能高清重绘";
+            }
         }
 
         internal static LocalPreviewContent Page(string title, BitmapSource bitmap, string summary,

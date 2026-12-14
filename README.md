@@ -1,10 +1,10 @@
-# TrackpadForceClick 2.6.1
+# TrackpadForceClick 2.6.2
 
 在 Windows 11 上，用 Apple 妙控板按一下选中文件，再往下按一点，就能预览。
 
 假如一个文件夹里有十几份名字差不多的 PDF，你可以按住一份看看首页，松手关掉，再按下一份。找到要的那份，再双击打开。
 
-**[下载 TrackpadForceClick 2.6.1 便携版（Windows x64）](https://github.com/shmhlzy/MagicTrackPad_ForceClick_on_Windows/releases/download/v2.6.1/TrackpadForceClick-2.6.1-Windows-x64-Portable.zip)** · [查看版本说明](https://github.com/shmhlzy/MagicTrackPad_ForceClick_on_Windows/releases/tag/v2.6.1)
+**[下载 TrackpadForceClick 2.6.2 便携版（Windows x64）](https://github.com/shmhlzy/MagicTrackPad_ForceClick_on_Windows/releases/download/v2.6.2/TrackpadForceClick-2.6.2-Windows-x64-Portable.zip)** · [查看版本说明](https://github.com/shmhlzy/MagicTrackPad_ForceClick_on_Windows/releases/tag/v2.6.2)
 
 ## 第一次用，先看这里
 
@@ -13,7 +13,7 @@
 | 需要装什么 | 有什么用 |
 | --- | --- |
 | [MagicTrackpad2ForWindows v2.3](https://github.com/vitoplantamura/MagicTrackpad2ForWindows/releases/tag/v2.3) | 由 [vitoplantamura](https://github.com/vitoplantamura/MagicTrackpad2ForWindows) 维护的**第三方开源驱动**，负责让 Windows 读取妙控板的压力数据、控制振动。需要另行安装。 |
-| TrackpadForceClick 2.6.1 | 本仓库提供的应用，负责识别第二段按压、调节手感和预览文件。下载上面的便携版即可。 |
+| TrackpadForceClick 2.6.2 | 本仓库提供的应用，负责识别第二段按压、调节手感和预览文件。下载上面的便携版即可。 |
 
 1. **安装驱动。** 按上表中驱动发布页的说明操作。已经装好该驱动的用户可以跳过这一步。
 2. **运行应用。** 把便携版 ZIP 完整解压到一个文件夹，双击 `TrackpadForceClick.exe`。旁边的 DLL 和 `tools` 文件夹要一起保留。
@@ -72,11 +72,13 @@ DWG 和 DWT 通常会带一张小图，程序先用它打开预览，再根据�
 
 **有第二下振动，但没弹出预览。** 先确认勾选了「启用文件深按预览」。只选一个文件，按住时别拖动。多选、重命名、按住修饰键或无法确认文件路径时，程序会跳过预览。
 
-**Everything 里有些文件按不出来。** 在 1.4、1.5 中，建议切到详细信息视图，显示「名称」和「路径」两列。同名文件再多，只要能拿到完整路径就能区分。旧版 1.3 请打开状态栏，勾选「状态栏显示选中内容」，确认选中文件后能在底部看到完整路径。[状态栏格式说明](https://www.voidtools.com/forum/viewtopic.php?t=5216)
+**Everything 里有些文件按不出来。** 先让 Everything 窗口处于前台，直接按文件名或图标。想按「路径」或「大小」也能选中文件，可以在 Everything 里开启「整行选择」。如果提示权限不足，检查两个程序是否以相同权限运行。
+
+Everything 1.4、1.5 建议显示「名称」和「路径」两列。遇到不认识的列名时，程序会尝试从状态栏或焦点项读取完整路径。不同列给出的文件路径有冲突时，会跳过这次预览。旧版 1.3 请打开状态栏，勾选「状态栏显示选中内容」，确认选中文件后能在底部看到完整路径。[状态栏格式说明](https://www.voidtools.com/forum/viewtopic.php?t=5216)
 
 **在文件选择窗口里搜到了同名文件。** 切到「详细信息」视图，右键单击列标题，勾选「文件夹」。程序会用所在目录核对你按下的那一项。某些旧式对话框、虚拟目录或手机里的文件可能无法预览。
 
-**OneDrive 文件只显示属性。** 对于仅在线或只下载了一部分的文件，深按不会主动下载正文。等文件完整保存在本机后，再深按即可。网络共享和映射盘也能用，连接超时时会显示提示。
+**OneDrive 文件只显示属性。** 对于仅在线或只下载了一部分的文件，深按不会主动下载正文。等文件完整保存在本机后，再深按即可。网络共享和映射盘也能用，连接超时时会显示提示。如果文件位于目录联接、卷挂载点或符号链接下，或者路径经过无法核实的 DFS 链接，程序可能只显示属性。可以改从文件的实际目录打开预览。
 
 **想查清是哪一步没成功。** 在设置里打开「记录最近深按」，再试一次，然后查看「最近深按记录」。这里能看到压力、耗时和结束原因。最多保留八次，只存在内存中，不记录文件名和路径。关闭记录或退出程序就会清空。
 

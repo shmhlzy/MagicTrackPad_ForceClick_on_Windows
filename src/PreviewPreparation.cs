@@ -12,7 +12,7 @@ namespace TrackpadForceClick
     internal enum SelectionIssue
     {
         None, ProviderPending, ViewPending, SelectionPending, ItemChanged,
-        SearchPathUnavailable, SearchRowChanged, Editing, Blank, Multiple, NotFileSystem, Missing, CoveredItemPending, AmbiguousPickerItem, PickerLocationUnresolved,
+        SearchAccessDenied, SearchPathUnavailable, SearchRowChanged, Editing, Blank, Multiple, NotFileSystem, Missing, CoveredItemPending, AmbiguousPickerItem, PickerLocationUnresolved,
         PickerSearchUnresolved, PickerSearchBudgetExceeded, NetworkUnavailable, NetworkTimeout, NetworkUnreadable, NetworkBusy
     }
 
@@ -42,6 +42,7 @@ namespace TrackpadForceClick
                 case SelectionIssue.ViewPending: return "尚未定位到当前文件视图";
                 case SelectionIssue.SelectionPending: return "指针下的项目尚未成为当前选项";
                 case SelectionIssue.ItemChanged: return "指针命中项与资源管理器选项尚未一致";
+                case SelectionIssue.SearchAccessDenied: return "没有权限读取搜索窗口，请检查两个程序的运行权限是否一致";
                 case SelectionIssue.SearchPathUnavailable: return "请显示名称和路径列，旧版请启用“状态栏显示选中内容”";
                 case SelectionIssue.SearchRowChanged: return "搜索结果在按压时已变化，请重新深按";
                 case SelectionIssue.Editing: return "正在编辑文本";

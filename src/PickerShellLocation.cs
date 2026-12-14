@@ -39,6 +39,7 @@ namespace TrackpadForceClick
         private static readonly Guid OneDrivePersonal = new Guid("018D5C66-4533-4307-9B53-224DE2ED1FE6");
         private static readonly Guid ShellFolderShortcut = new Guid("0E5AAE11-A475-4C5B-AB00-C66DE400274E");
         private static readonly Guid EnumItemsHandler = new Guid("94f60519-2850-4924-aa5a-d15e84868039");
+        private static readonly Guid PublicDocuments = new Guid("ED4824AF-DCE4-45A8-81E2-FC7965083634");
         private static readonly Guid[] KnownLocations = {
             DesktopId,
             new Guid("374DE290-123F-4565-9164-39C4925E467B"), // Downloads
@@ -47,7 +48,7 @@ namespace TrackpadForceClick
             new Guid("4BD8D571-6D19-48D3-BE97-422220080E43"), // Music
             new Guid("18989B1D-99B5-455B-841C-AB7C74E4DDFC"), // Videos
             new Guid("5E6C858F-0E22-4760-9AFE-EA3317B67173"), // Profile
-            new Guid("ED4824AF-DCE4-45A8-81E2-FC7965083634"), // Public Documents
+            PublicDocuments,
             new Guid("A52BBA46-E9E1-435F-B3D9-28DAA648C0F6")  // OneDrive
         };
         private static readonly string[] KnownParsingNames = {
@@ -108,7 +109,7 @@ namespace TrackpadForceClick
                     if (item == null) continue;
                     bool isDesktop = id == DesktopId;
                     if (isDesktop) desktopPath = BackingFolder(item);
-                    if (!FolderCaptionMatches(item, caption)) continue;
+                    if (!FolderCaptionMatches(item, caption, id == PublicDocuments)) continue;
                     string candidate = isDesktop ? DesktopNamespace : BackingFolder(item);
                     if (!AddCandidate(ref matched, ref matchedVirtual, candidate, desktopPath)) return null;
                 }
@@ -499,10 +500,22 @@ namespace TrackpadForceClick
             return true;
         }
 
-        private static bool FolderCaptionMatches(IShellItem item, string caption)
+        private static bool FolderCaptionMatches(IShellItem item, string caption, bool publicDocuments = false)
         {
-            return String.Equals(ReadDisplayName(item, NormalDisplayName), caption, StringComparison.Ordinal) ||
-                String.Equals(ReadDisplayName(item, AddressDisplayName), caption, StringComparison.Ordinal);
+            string normal = ReadDisplayName(item, NormalDisplayName);
+            if (string.Equals(normal, caption, StringComparison.Ordinal)) return true;
+            string address = ReadDisplayName(item, AddressDisplayName);
+            if (!AddressMatches(caption, publicDocuments, address)) return false;
+            // Quick Access may enumerate the same physical folder a second time.
+            if (address != "Documents") return true;
+            string common = Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments, Environment.SpecialFolderOption.DoNotVerify);
+            return string.IsNullOrEmpty(common) || !string.Equals(BackingFolder(item), common, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool AddressMatches(string caption, bool publicDocuments, string address)
+        {
+            // The shared folder has its own display name but its address can simply be Documents.
+            return !publicDocuments && string.Equals(address, caption, StringComparison.Ordinal);
         }
 
         private static bool MatchesRow(string candidate, string rowName, string nameColumn)

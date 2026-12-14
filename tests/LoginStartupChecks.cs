@@ -20,7 +20,18 @@ namespace TrackpadForceClick
             bool rejected = false;
             try { ElevatedLoginTask.HashPayload(files, true); } catch (System.IO.IOException) { rejected = true; }
             if (!rejected) throw new Exception("CAD hash mismatch accepted");
-            return 2 + CheckOptions() + CheckTransitions() + CheckManualTransitions() +
+            files[1] = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(files[0]),Guid.NewGuid().ToString("N")+".dll");
+            bool missing = false;
+            try { ElevatedLoginTask.HashPayload(files,true); }
+            catch (System.IO.IOException ex) { missing = ex.Message.Contains("缺少 CAD 组件"); }
+            if (!missing) throw new Exception("CAD missing component message");
+            var invalidZip = ElevatedLoginTask.RuntimeFiles(typeof(LoginStartupChecks).Assembly.Location);
+            if (invalidZip.Count == 6) { invalidZip.Add(invalidZip[0]); invalidZip.Add(invalidZip[0]); }
+            else invalidZip[6] = invalidZip[0];
+            bool badZip = false;
+            try { ElevatedLoginTask.HashPayload(invalidZip,true); } catch (System.IO.IOException ex) { badZip = ex.Message.Contains("7-Zip"); }
+            if (!badZip) throw new Exception("7-Zip mismatch not rejected");
+            return 4 + CheckOptions() + CheckTransitions() + CheckManualTransitions() +
                 CheckTaskDefinition(ElevatedTaskKind.Logon) + CheckTaskDefinition(ElevatedTaskKind.Manual) +
                 CheckTaskNames() + CheckTaskPermissions(ElevatedTaskKind.Logon) + CheckTaskPermissions(ElevatedTaskKind.Manual) +
                 CheckManualTaskRecognition() + CheckManualTaskPermissionRecognition();

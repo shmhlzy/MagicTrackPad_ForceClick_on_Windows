@@ -66,6 +66,14 @@ namespace TrackpadForceClick
                 Check(LocalPreviewContent.Classify(string.Empty, RecycleBin) == LocalPreviewKind.ShellItem &&
                     LocalPreviewRecycleBin.IsItem(RecycleBin) && recycled.Details.Any(x => x.Key == "包含"),
                     "Shell-only Recycle Bin gets read-only aggregate information");
+                LocalPreviewContent initialWord = null;
+                var timedWord = LocalPreviewOffice.Read(files.Word, CancellationToken.None, new Size(640,480), page => {
+                    initialWord = page;
+                    Thread.Sleep(5200); // Hold the actual renderer beyond its five-second local deadline.
+                });
+                Check(initialWord != null && initialWord.Word == WordPreviewState.Preliminary &&
+                    timedWord.Word == WordPreviewState.Partial && timedWord.Summary.Contains("超时") &&
+                    timedWord.PageImage != null && timedWord.PageImage == initialWord.PageImage, "timeout retains the rendered Word page");
                 var word = LocalPreviewContent.Read(files.Word, Kind(files.Word), CancellationToken.None);
                 Check(word.Kind == LocalPreviewKind.Office && word.Text.Contains(WordMarker),
                     "Word body from an Open XML package");
@@ -103,7 +111,7 @@ namespace TrackpadForceClick
                     catch (OperationCanceledException) { canceled = true; }
                     Check(canceled, "release cancellation before ZIP read");
                 }
-                return 20;
+                return 21;
             }
         }
 

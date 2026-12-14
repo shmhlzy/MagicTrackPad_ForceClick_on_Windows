@@ -69,23 +69,32 @@ namespace TrackpadForceClick
             token.ThrowIfCancellationRequested();
             OfficeFormat family = OfficeType(Path.GetExtension(path));
             if (family == OfficeFormat.Excel) return ReadCore(path, token, limit, firstPage, family, null);
-            LocalPreviewContent textFallback = null;
+            LocalPreviewContent fallback = null;
+            if (family == OfficeFormat.Word && firstPage != null)
+            {
+                var publish = firstPage;
+                firstPage = page => {
+                    if (page.Word == WordPreviewState.Preliminary && page.PageImage != null)
+                        Interlocked.Exchange(ref fallback, LocalPreviewWord.TimeoutPage(page));
+                    publish(page);
+                };
+            }
             try
             {
                 return PreviewSta.Draw(token, ct => ReadCore(path, ct, limit, firstPage, family,
-                    text => Interlocked.Exchange(ref textFallback, text)), family == OfficeFormat.Word ? PreviewNetwork.ReadIdleMs : Timeout.Infinite);
+                    text => Interlocked.Exchange(ref fallback, text)), family == OfficeFormat.Word ? PreviewNetwork.ReadIdleMs : Timeout.Infinite);
             }
             catch (TimeoutException)
             {
                 token.ThrowIfCancellationRequested();
-                var saved = Volatile.Read(ref textFallback);
+                var saved = Volatile.Read(ref fallback);
                 if (saved == null) throw;
                 return saved;
             }
         }
 
         private static LocalPreviewContent ReadCore(string path, CancellationToken token, System.Drawing.Size? limit,
-            Action<LocalPreviewContent> firstPage, OfficeFormat family, Action<LocalPreviewContent> saveText)
+            Action<LocalPreviewContent> firstPage, OfficeFormat family, Action<LocalPreviewContent> saveFallback)
         {
             if (family == OfficeFormat.PowerPoint)
                 return LocalPreviewPowerPoint.Read(path, limit ?? new System.Drawing.Size(1600, 1200), firstPage, token);
@@ -105,7 +114,7 @@ namespace TrackpadForceClick
                             string document = main ?? "word/document.xml";
                             content.Text = ReadWordParagraphs(archive, document, token);
                             content.Summary = "Word · 正文节选";
-                            if (!string.IsNullOrWhiteSpace(content.Text)) saveText(new LocalPreviewContent {
+                            if (!string.IsNullOrWhiteSpace(content.Text)) saveFallback(new LocalPreviewContent {
                                 Kind = content.Kind, Text = content.Text, Title = content.Title, Summary = content.Summary, OfferPeek = true });
                             if (limit.HasValue || firstPage != null)
                                 content = LocalPreviewWord.Render(archive, document, content,

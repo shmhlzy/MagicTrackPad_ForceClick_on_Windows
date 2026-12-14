@@ -333,6 +333,8 @@ namespace TrackpadForceClick
                 selectionUi.Post(delegate {
                     if (closed || preparation == null) return;
                     timer.Stop();
+                    if (result.Issue == SelectionIssue.SearchAccessDenied)
+                    { Reject(SelectionWakeRetry.Describe(result.Issue)); return; }
                     if (result.Issue != SelectionIssue.None || !string.Equals(result.Path, file, StringComparison.Ordinal) ||
                         !preparation.SameSource(result.Target))
                     { Reject(SelectionWakeRetry.Describe(SelectionIssue.SearchRowChanged)); return; }
@@ -552,9 +554,10 @@ namespace TrackpadForceClick
                             if (saved == null) content = LocalPreviewContent.ReadCloudDetails(file, known.WithIssue(PreviewNetwork.Issue(ex)), token);
                             else
                             {
-                                content = LocalPreviewCad.Page(saved.Title, saved.PageImage, ex is TimeoutException ?
-                                    "仅显示内嵌缩略图 · 网络读取超时" : "仅显示内嵌缩略图 · 网络读取失败");
-                                content.Issue = PreviewNetwork.Issue(ex);
+                                var issue = PreviewNetwork.Issue(ex);
+                                content = LocalPreviewCad.Page(saved.Title, saved.PageImage,
+                                    "仅显示内嵌缩略图 · " + LocalPreviewCad.DwgFailureReason(issue));
+                                content.Issue = issue;
                             }
                         }
                     }

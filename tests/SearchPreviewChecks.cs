@@ -45,6 +45,31 @@ namespace TrackpadForceClick
                 @"\\.\pipe\file.txt", @"C:\file.txt:ads", @"C:\a\file*.txt", @"C:\a\NUL.txt", @"C:\a\file.txt.", @"C:\…\file.txt" })
                 test(SearchResultSelection.CheckedFullPath(bad,bad) == null,"unsafe or ambiguous path " + bad);
             test(SearchResultSelection.CheckedFullPath(@"C:\same.txt","other.txt")==null,"status filename mismatch");
+            bool conflict;
+            test(SearchResultSelection.FromColumns("a.txt", new[] {"Name","Pfad","Target"},
+                new[] {"a.txt",@"C:\Docs",@"C:\link.txt"}, out conflict) == null && !conflict,
+                "unknown path and shortcut target permit a separately verified status path");
+            test(SearchResultSelection.FromColumns("a.txt", new[] {"Name","Path","Full Path"},
+                new[] {"a.txt",@"C:\Docs",@"D:\Docs\a.txt"}, out conflict) == null && conflict,
+                "conflicting recognized paths suppress fallback");
+            test(SearchResultSelection.FromColumns("a.txt", new[] {"Name","Path","Path"},
+                new[] {"a.txt",@"C:\Docs",@"C:\Docs"}, out conflict) == null && conflict, "duplicate path column");
+            test(SearchResultSelection.FromColumns("a.txt", new[] {"Name","Location"},
+                new[] {"b.txt",@"C:\Docs"}, out conflict) == null && conflict, "conflicting row name");
+            foreach (string label in new[] { "完整路径和名称", "完整路径和文件名", "Full Path and File Name" })
+                test(SearchResultSelection.FromColumns("a.txt", new[] {label}, new[] {@"C:\Docs\a.txt"}) == @"C:\Docs\a.txt", label);
+            foreach (string label in new[] { "Folder", "Location" })
+                test(SearchResultSelection.FromColumns("a.txt", new[] {label}, new[] {@"C:\Docs"}) == @"C:\Docs\a.txt", label);
+            test(SearchResultSelection.CheckedFullPath(@"C:\A…B\稿…件.txt", "稿…件.txt") != null, "embedded ellipsis");
+            test(SearchResultSelection.CheckedFullPath(@"C:\A…\file.txt", "file.txt") == null, "truncated parent");
+            System.Windows.Rect ignored;
+            test(SearchResultSelection.Children(null, out ignored) == null && SearchResultSelection.StatusText(null,"a") == null,
+                "missing UI Automation elements are harmless");
+            bool denied = false;
+            SearchResultSelection.CheckAccess(0);
+            try { SearchResultSelection.CheckAccess(5); } catch (UnauthorizedAccessException) { denied = true; }
+            test(denied && SelectionWakeRetry.Delay(SelectionIssue.SearchAccessDenied,1,0)==0 &&
+                SelectionWakeRetry.Describe(SelectionIssue.SearchAccessDenied).Contains("权限"), "permission failure is not retried");
             var list = new UiaRect(50,50,300,200);
             var item = new UiaRect(50,74,500,24);
             test(SearchResultSelection.AtPoint(list,item,new Point(68,80)), "visible part of a row");

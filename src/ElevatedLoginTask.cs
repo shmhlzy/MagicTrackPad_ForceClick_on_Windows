@@ -96,7 +96,7 @@ namespace TrackpadForceClick
                 {
                     if (task == null || !(bool)((dynamic)task).Enabled) return false;
                     var files = RuntimeFiles(expectedExecutable);
-                    string payloadId = HashPayload(files);
+                    string payloadId = HashPayload(files, true);
                     string destination = Path.Combine(UserRuntimeRoot(userSid), payloadId);
                     if (!string.Equals(Path.Combine(destination, ExecutableName), executable, StringComparison.OrdinalIgnoreCase))
                         return false;
@@ -397,7 +397,7 @@ namespace TrackpadForceClick
         {
             ValidateProgramFilesAncestors();
             var files = RuntimeFiles(sourceExe);
-            string payloadId = HashPayload(files);
+            string payloadId = HashPayload(files, true);
             string userRoot = UserRuntimeRoot(userSid);
             string applicationRoot = Path.GetDirectoryName(userRoot);
             EnsureProtectedDirectory(applicationRoot);
@@ -503,7 +503,7 @@ namespace TrackpadForceClick
             return true;
         }
 
-        internal static string HashPayload(IList<string> files, bool verifyBundledSevenZip = false)
+        internal static string HashPayload(IList<string> files, bool verifyBundledSevenZip)
         {
             using (var sha = SHA256.Create())
             {
@@ -511,7 +511,15 @@ namespace TrackpadForceClick
                 for (int i = 0; i < files.Count; i++)
                 {
                     string hash;
-                    using (var stream = File.OpenRead(files[i])) hash = BitConverter.ToString(sha.ComputeHash(stream));
+                    try
+                    {
+                        using (var stream = File.OpenRead(files[i])) hash = BitConverter.ToString(sha.ComputeHash(stream));
+                    }
+                    catch (FileNotFoundException ex)
+                    {
+                        if (i == 0 || i > CadFiles.Length) throw;
+                        throw new IOException("缺少 CAD 组件 " + CadFiles[i - 1] + "，请重新解压完整的便携包。", ex);
+                    }
                     if (i > 0 && i <= CadFiles.Length && hash.Replace("-", "") != CadHashes[i - 1])
                         throw new IOException("CAD 组件与本版本不一致，请重新解压完整的便携包。");
                     if (verifyBundledSevenZip && i > CadFiles.Length && hash.Replace("-", "") != (i == CadFiles.Length + 1 ? ZipExeHash : ZipDllHash))

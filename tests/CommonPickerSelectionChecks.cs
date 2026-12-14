@@ -23,6 +23,14 @@ namespace TrackpadForceClick
             CheckAddress(@"Address: C:\fixtures\..\different", null);
             CheckAddress(@"Address: \\?\C:\fixtures", null);
 
+            Assert(PickerShellLocation.AddressMatches("Documents", false, "Documents") &&
+                !PickerShellLocation.AddressMatches("Documents", true, "Documents"),
+                "Only personal Documents can match the shared English address alias.");
+            // On a localized system neither personal caption may be in English.
+            string documents = PickerShellLocation.ResolveCaption("Documents");
+            string shared = PickerShellLocation.ResolveParsingName("shell:Common Documents");
+            Assert(documents == null || !string.Equals(documents, shared, StringComparison.OrdinalIgnoreCase),
+                "Documents must not resolve to the public folder through its address alias.");
             Assert(PickerShellLocation.ResolveParsingName("shell:Desktop") == PickerShellLocation.DesktopNamespace,
                 "The Desktop Shell identity must retain the aggregate view.");
             Assert(PickerShellLocation.ResolveParsingName("shell:::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}") == null,
@@ -250,7 +258,7 @@ namespace TrackpadForceClick
                 if (Directory.Exists(folderPath)) Directory.Delete(folderPath);
                 Directory.Delete(directory);
             }
-            return 64;
+            return 66;
         }
 
         private static void CheckAddress(string text, string expected)

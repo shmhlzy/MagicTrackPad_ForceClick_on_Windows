@@ -62,6 +62,28 @@ namespace TrackpadForceClick
             var two = Enumerable.Range(0,120).Select(i=>new Rect(i%2*9000,i,10,10)).ToArray();
             test(CadModelView.MainBounds(two,CancellationToken.None).IsEmpty,"keep two substantial clusters");
 
+            test(CadModelView.Create(50,25,100,2,0,0,1e-8,0,1e5,0,0)!=null &&
+                CadModelView.Create(50,25,100,2,0,0,1e-10,0,1e-12,0,0)==null, "top view direction is scale invariant");
+            test(!CadModelView.IsTopView(0,0,0) && !CadModelView.IsTopView(0,0,-1) &&
+                !CadModelView.IsTopView(double.NaN,0,1), "reject degenerate view directions");
+            const string paperViewport = "0\nVIEWPORT\n410\nSheet\n67\n1\n69\n2\n68\n1\n40\n100\n41\n50\n45\n50\n12\n50\n22\n25\n";
+            var large = ViewSample("",model+paperViewport+"16\n1e-8\n36\n1e5\n",out footer,true,true);
+            var tilted = ViewSample("",model+paperViewport+"16\n1e-10\n36\n1e-12\n",out footer,true,true);
+            test(large.PixelWidth>large.PixelHeight && tilted.PixelWidth<tilted.PixelHeight, "paper viewport shares the direction test");
+            const string blocks = "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nB\n0\nLINE\n60\n1\n0\nENDBLK\n0\nENDSEC\n";
+            const string array = "0\nSECTION\n2\nENTITIES\n"+model+"0\nINSERT\n2\nB\n70\n";
+            foreach (int copies in new[] { 29999, 30000 })
+            {
+                // Two records plus two visits per copy hit the budget at exactly 29,999 copies.
+                string data = blocks+array+copies+"\n0\nENDSEC\n0\nEOF\n";
+                bool partial;
+                using (var stream = new MemoryStream(Encoding.ASCII.GetBytes(data)))
+                    DxfPreviewDrawing.Read(stream, new System.Drawing.Size(300,200),CancellationToken.None,out partial,out footer);
+                test(partial == (copies==30000),"INSERT reports only actually skipped copies");
+            }
+            test(LocalPreviewCad.DwgFailureReason(LocalPreviewIssue.NetworkTimeout)=="网络读取超时" &&
+                LocalPreviewCad.DwgFailureReason(LocalPreviewIssue.NetworkUnavailable)=="网络位置不可用", "DWG network reasons");
+
             // Write a real DWG with an authored model-space view and an outlying object.
             // No original customer file is used by the automated tests.
             string path = Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".dwg");
