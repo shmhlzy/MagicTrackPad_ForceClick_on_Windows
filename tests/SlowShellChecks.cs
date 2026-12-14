@@ -92,6 +92,35 @@ namespace TrackpadForceClick
                     picker.Cancel();
                 }
             }
+            using (var stalled = new ManualResetEventSlim(false))
+            using (var release = new ManualResetEventSlim(false))
+            using (var exited = new ManualResetEventSlim(false))
+            using (var resolved = new ManualResetEventSlim(false))
+            {
+                var target = new PreviewTarget { CommonPicker = true };
+                var old = new PreviewPreparation(target, false,
+                    delegate(PreviewTarget click, System.Windows.Automation.AutomationElement item, out SelectionIssue issue) {
+                        issue = SelectionIssue.None;
+                        stalled.Set();
+                        try { release.Wait(6000); return null; }
+                        finally { exited.Set(); }
+                    }, click => true);
+                var next = new PreviewPreparation(target, false,
+                    delegate(PreviewTarget click, System.Windows.Automation.AutomationElement item, out SelectionIssue issue) {
+                        issue = SelectionIssue.None;
+                        return "first local preview after a blocked picker";
+                    }, click => true);
+                try
+                {
+                    old.Resolve(target, result => { });
+                    Verify(stalled.Wait(2000), "the first picker provider is blocked", ref n);
+                    Thread.Sleep(SelectionWakeRetry.TimeoutMs + 30);
+                    old.Cancel();
+                    next.Resolve(target, result => resolved.Set());
+                    Verify(resolved.Wait(1000) && !exited.IsSet, "a new picker press gets a replacement STA after a timeout", ref n);
+                }
+                finally { release.Set(); exited.Wait(2000); old.Cancel(); next.Cancel(); }
+            }
             return n;
         }
     }

@@ -16,9 +16,9 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Trackpad ForceClick")]
 [assembly: AssemblyProduct("Trackpad ForceClick")]
 [assembly: AssemblyDescription("妙控板两段压感、文件预览与驱动设置")]
-[assembly: AssemblyVersion("2.3.3.0")]
-[assembly: AssemblyFileVersion("2.3.3.0")]
-[assembly: AssemblyInformationalVersion("2.3.3")]
+[assembly: AssemblyVersion("2.6.1.0")]
+[assembly: AssemblyFileVersion("2.6.1.0")]
+[assembly: AssemblyInformationalVersion("2.6.1")]
 
 namespace TrackpadForceClick
 {
@@ -37,6 +37,7 @@ namespace TrackpadForceClick
         private static void Main(string[] args)
         {
             if (LocalPreviewPdf.RunWorkerIfRequested(args)) return;
+            if (LocalPreviewDwg.RunWorkerIfRequested(args)) return;
             if (Haptics.RunHelperIfRequested(args)) return;
             if (DriverSettingsApply.RunHelperIfRequested(args)) return;
             string executable = Application.ExecutablePath;
@@ -701,7 +702,8 @@ namespace TrackpadForceClick
                 string result = old != null ? old.DescribeAtEnd() : origin == null ? "无预览请求" : "尚未提交给 Peek";
                 if (retained) result += " 已保留此预览。";
                 string where = !prefs.PreviewEnabled ? "两段反馈" : origin == null ? "其他窗口" :
-                    origin.IsDesktopSurface ? "桌面" : origin.IsPickerSurface ? "系统文件对话框" : "资源管理器";
+                    origin.IsDesktopSurface ? "桌面" : origin.IsPickerSurface ? "系统文件对话框" :
+                    origin.Search != SearchSource.None ? origin.Search.ToString() : "资源管理器";
                 pressHistory.Complete(endedAt, where, maxPressure, endReason, result);
             }
             else pressHistory.CancelPending();

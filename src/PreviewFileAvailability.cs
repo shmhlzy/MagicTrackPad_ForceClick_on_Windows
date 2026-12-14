@@ -26,25 +26,55 @@ namespace TrackpadForceClick
         internal readonly CloudAvailability State;
         internal readonly FileAttributes Attributes;
         internal readonly long Length;
-        internal readonly DateTime LastWriteTime;
+        internal readonly DateTime LastWriteTime, CreationTime;
         internal readonly bool HasMetadata;
         internal readonly bool IsCloudPlaceholder;
+        internal readonly LocalPreviewIssue Issue;
 
         internal PreviewFileAvailability(CloudAvailability state, FileAttributes attributes,
-            long length, DateTime lastWriteTime, bool hasMetadata, bool isCloudPlaceholder = false)
+            long length, DateTime lastWriteTime, bool hasMetadata, bool isCloudPlaceholder = false,
+            LocalPreviewIssue issue = LocalPreviewIssue.None, DateTime creationTime = default(DateTime))
         {
             State = state;
             Attributes = attributes;
             Length = length;
             LastWriteTime = lastWriteTime;
+            CreationTime = creationTime;
             HasMetadata = hasMetadata;
             IsCloudPlaceholder = isCloudPlaceholder;
+            Issue = issue;
         }
 
-        internal static PreviewFileAvailability Read(string path, FileAttributes? knownAttributes = null)
+        internal PreviewFileAvailability WithIssue(LocalPreviewIssue issue)
+        {
+            return new PreviewFileAvailability(CloudAvailability.Unknown, Attributes, Length, LastWriteTime,
+                HasMetadata, IsCloudPlaceholder, issue, CreationTime);
+        }
+
+        // Check directory links before querying a child. A drive-letter path
+        // can cross a junction or link to a network share at any level.
+        internal static PreviewFileAvailability ReadLocalTarget(string path)
         {
             if (string.IsNullOrEmpty(path)) return Indeterminate;
-            PreviewFileAvailability knownLocal = FromKnownAttributes(knownAttributes);
+            string root = Path.GetPathRoot(path);
+            if (string.IsNullOrEmpty(root)) return Indeterminate;
+            for (int i = root.Length; i < path.Length - 1; i++)
+            {
+                if (path[i] != '\\' && path[i] != '/') continue;
+                FindData parent;
+                using (var find = FindFirstFile(path.Substring(0, i), out parent))
+                    if (find.IsInvalid) return Indeterminate;
+                if ((parent.Attributes & RecallOnOpen) != 0 ||
+                    ((parent.Attributes & FileAttributes.ReparsePoint) != 0 && !HasCloudTag(parent.Attributes, parent.Tag)))
+                    return Indeterminate;
+            }
+            return Read(path);
+        }
+
+        internal static PreviewFileAvailability Read(string path, FileAttributes? knownAttributes = null, bool remote = false)
+        {
+            if (string.IsNullOrEmpty(path)) return Indeterminate;
+            PreviewFileAvailability knownLocal = remote ? null : FromKnownAttributes(knownAttributes);
             if (knownLocal != null) return knownLocal;
 
             // An exact lookup gives us the tag as well as ordinary metadata. It does not open a data stream.
@@ -52,14 +82,21 @@ namespace TrackpadForceClick
             if (path.IndexOf('*') >= 0 || path.IndexOf('?', prefixLength) >= 0) return Indeterminate;
             string query = path.TrimEnd('\\', '/');
             if ((query.Length == 2 && query[1] == ':') || (query.Length == 6 && prefixLength == 4 && query[5] == ':'))
-                return ReadVolumeRoot(path);
-            if (IsShareRoot(query)) return ReadShareRoot(query);
+                return ReadVolumeRoot(query + "\\", remote);
+            if (IsShareRoot(query)) return ReadShareRoot(query, remote);
 
             FindData data;
             using (var find = FindFirstFile(query, out data))
-                if (find.IsInvalid) return Indeterminate;
+                if (find.IsInvalid) return FailedRead(remote);
 
-            return FromFindData(query, data);
+            var snapshot = FromFindData(query, data);
+            return remote && snapshot.State != CloudAvailability.Available && !snapshot.IsCloudPlaceholder
+                ? snapshot.WithIssue(LocalPreviewIssue.NetworkUnavailable) : snapshot;
+        }
+
+        private static PreviewFileAvailability FailedRead(bool remote)
+        {
+            return remote ? Indeterminate.WithIssue(PreviewNetwork.Issue(Marshal.GetLastWin32Error())) : Indeterminate;
         }
 
         internal static bool CanEnumerateDirectory(PreviewFileAvailability info)
@@ -67,13 +104,26 @@ namespace TrackpadForceClick
             return (info.Attributes & FileAttributes.Directory) != 0 && IsAvailableOnLocalDisk(info);
         }
 
+        internal static bool SettingsMissing(int error) { return error == 2 || error == 18; }
+
         internal static bool CanInspectFolderSettings(string path, out bool exists)
         {
+            int error;
+            return CanInspectFolderSettings(path, out exists, out error);
+        }
+
+        internal static bool CanInspectFolderSettings(string path, out bool exists, out int error)
+        {
+            error = 0;
             FindData data;
             using (var find = FindFirstFile(path, out data))
             {
                 exists = !find.IsInvalid;
-                if (!exists) return Marshal.GetLastWin32Error() == 2; // ERROR_FILE_NOT_FOUND
+                if (!exists)
+                {
+                    error = Marshal.GetLastWin32Error();
+                    return SettingsMissing(error);
+                }
             }
             if ((data.Attributes & (FileAttributes.Directory | RequiresRecall)) != 0) return false;
             return IsAvailableOnLocalDisk(FromFindData(path, data));
@@ -99,8 +149,8 @@ namespace TrackpadForceClick
                 catch (EntryPointNotFoundException) { state = InvalidPlaceholderState; }
             }
 
-            CloudAvailability availability = Classify(data.Attributes, data.Tag, state);
-            bool isCloudPlaceholder = cloudTag;
+            CloudAvailability availability = ClassifyEntry(data.Attributes, data.Tag, state);
+            bool isCloudPlaceholder = cloudTag || (data.Attributes & RecallOnOpen) != 0;
             bool dataNotLocal = (data.Attributes & DataNotLocal) != 0 ||
                 (cloudTag && state != InvalidPlaceholderState && (state & PartiallyOnDisk) != 0);
             if (availability == CloudAvailability.Incomplete && dataNotLocal && length > 0 &&
@@ -115,13 +165,21 @@ namespace TrackpadForceClick
                     if (localBytes == 0) availability = CloudAvailability.CloudOnly;
                 }
             }
-            return FromMetadata(availability, data.Attributes, length, data.LastWriteLow, data.LastWriteHigh, isCloudPlaceholder);
+            return FromMetadata(availability, data.Attributes, length, data.LastWriteLow, data.LastWriteHigh,
+                isCloudPlaceholder, LocalFileTime(data.CreationHigh, data.CreationLow));
         }
 
         internal static PreviewFileAvailability FromKnownAttributes(FileAttributes? attributes)
         {
-            if (!attributes.HasValue || (attributes.Value & (FileAttributes.ReparsePoint | DataNotLocal)) != 0) return null;
+            if (!attributes.HasValue || (attributes.Value & (FileAttributes.ReparsePoint | RequiresRecall)) != 0) return null;
             return new PreviewFileAvailability(CloudAvailability.Available, attributes.Value, 0, DateTime.MinValue, false);
+        }
+
+        internal static CloudAvailability ClassifyEntry(FileAttributes attributes, uint tag, uint state)
+        {
+            if ((attributes & RecallOnOpen) != 0) return CloudAvailability.CloudOnly;
+            if ((attributes & FileAttributes.ReparsePoint) != 0 && !HasCloudTag(attributes, tag)) return CloudAvailability.Unknown;
+            return Classify(attributes, tag, state);
         }
 
         internal static CloudAvailability Classify(FileAttributes attributes, uint tag, uint state)
@@ -147,12 +205,13 @@ namespace TrackpadForceClick
             return (attributes & FileAttributes.ReparsePoint) != 0 && (tag & ~CloudTagVariants) == CloudTag;
         }
 
-        private static PreviewFileAvailability ReadVolumeRoot(string path)
+        private static PreviewFileAvailability ReadVolumeRoot(string path, bool remote)
         {
             AttributeData data;
-            if (!GetFileAttributesEx(path, 0, out data)) return Indeterminate;
+            if (!GetFileAttributesEx(path, 0, out data)) return FailedRead(remote);
             CloudAvailability state = Classify(data.Attributes, 0, 0);
-            return FromMetadata(state, data.Attributes, 0, data.LastWriteLow, data.LastWriteHigh);
+            var root = FromMetadata(state, data.Attributes, 0, data.LastWriteLow, data.LastWriteHigh);
+            return remote && state != CloudAvailability.Available ? root.WithIssue(LocalPreviewIssue.NetworkUnavailable) : root;
         }
 
         internal static bool IsShareRoot(string path)
@@ -167,7 +226,7 @@ namespace TrackpadForceClick
             return separator > start && separator < path.Length - 1 && path.IndexOfAny(new[] { '\\', '/' }, separator + 1) < 0;
         }
 
-        private static PreviewFileAvailability ReadShareRoot(string path)
+        private static PreviewFileAvailability ReadShareRoot(string path, bool remote)
         {
             // FindFirstFile and GetFileAttributesEx cannot stat a share root by name.
             const uint readAttributes = 0x80, shareReadWriteDelete = 7, openExisting = 3;
@@ -177,20 +236,33 @@ namespace TrackpadForceClick
             {
                 BasicFileData data;
                 if (file.IsInvalid || !GetFileInformationByHandleEx(file, 0, out data, (uint)Marshal.SizeOf(typeof(BasicFileData))))
-                    return Indeterminate;
-                CloudAvailability state = (data.Attributes & FileAttributes.ReparsePoint) != 0
-                    ? CloudAvailability.Unknown : Classify(data.Attributes, 0, 0);
-                return FromMetadata(state, data.Attributes, 0, unchecked((uint)data.LastWrite), (uint)(data.LastWrite >> 32));
+                    return FailedRead(remote);
+                CloudAvailability state = Classify(data.Attributes, 0, 0);
+                if ((data.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    TagData tag;
+                    const uint dfs = 0x8000000a, dfsReplication = 0x80000012;
+                    if ((data.Attributes & FileAttributes.Directory) == 0 ||
+                        !GetFileInformationByHandleEx(file, 9, out tag, (uint)Marshal.SizeOf(typeof(TagData))) ||
+                        (tag.Tag != dfs && tag.Tag != dfsReplication)) state = CloudAvailability.Unknown;
+                }
+                var root = FromMetadata(state, data.Attributes, 0, unchecked((uint)data.LastWrite), (uint)(data.LastWrite >> 32));
+                return remote && state != CloudAvailability.Available ? root.WithIssue(LocalPreviewIssue.NetworkUnavailable) : root;
             }
         }
 
         private static PreviewFileAvailability FromMetadata(CloudAvailability state, FileAttributes attributes,
-            long length, uint lastWriteLow, uint lastWriteHigh, bool isCloudPlaceholder = false)
+            long length, uint lastWriteLow, uint lastWriteHigh, bool isCloudPlaceholder = false,
+            DateTime creationTime = default(DateTime))
         {
-            DateTime modified;
-            try { modified = DateTime.FromFileTime(Combine(lastWriteHigh, lastWriteLow)); }
-            catch (ArgumentOutOfRangeException) { modified = DateTime.MinValue; }
-            return new PreviewFileAvailability(state, attributes, length, modified, true, isCloudPlaceholder);
+            return new PreviewFileAvailability(state, attributes, length, LocalFileTime(lastWriteHigh, lastWriteLow),
+                true, isCloudPlaceholder, creationTime: creationTime);
+        }
+
+        private static DateTime LocalFileTime(uint high, uint low)
+        {
+            try { return DateTime.FromFileTime(Combine(high, low)); }
+            catch (ArgumentOutOfRangeException) { return DateTime.MinValue; }
         }
 
         private static long Combine(uint high, uint low) { return ((long)high << 32) | low; }
@@ -239,6 +311,9 @@ namespace TrackpadForceClick
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        private struct TagData { internal FileAttributes Attributes; internal uint Tag; }
+
+        [StructLayout(LayoutKind.Sequential)]
         private struct BasicFileData
         {
             internal long Creation, LastAccess, LastWrite, Change;
@@ -255,13 +330,15 @@ namespace TrackpadForceClick
         private static extern FindHandle FindFirstFile(string path, out FindData data);
         [DllImport("kernel32.dll", ExactSpelling = true)]
         private static extern bool FindClose(IntPtr find);
-        [DllImport("kernel32.dll", EntryPoint = "GetFileAttributesExW", ExactSpelling = true, CharSet = CharSet.Unicode)]
+        [DllImport("kernel32.dll", EntryPoint = "GetFileAttributesExW", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool GetFileAttributesEx(string path, int level, out AttributeData data);
-        [DllImport("kernel32.dll", EntryPoint = "CreateFileW", ExactSpelling = true, CharSet = CharSet.Unicode)]
+        [DllImport("kernel32.dll", EntryPoint = "CreateFileW", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security,
             uint disposition, uint flags, IntPtr template);
-        [DllImport("kernel32.dll", ExactSpelling = true)]
+        [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
         private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out BasicFileData data, uint size);
+        [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+        private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out TagData data, uint size);
         [DllImport("cldapi.dll", ExactSpelling = true)]
         private static extern uint CfGetPlaceholderStateFromAttributeTag(FileAttributes attributes, uint reparseTag);
         [DllImport("cldapi.dll", ExactSpelling = true)]

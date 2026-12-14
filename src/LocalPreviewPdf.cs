@@ -42,9 +42,10 @@ namespace TrackpadForceClick
             using (var worker = Process.Start(startup))
             {
                 if (worker == null) throw new IOException("无法启动 PDF 预览。");
+                using (PreviewNetwork.WatchProcess(worker))
                 using (deadline.Token.Register(delegate { StopWorker(worker); }))
                 {
-                    deadline.CancelAfter(RenderTimeoutMs);
+                    if (!PreviewNetwork.IsReading) deadline.CancelAfter(RenderTimeoutMs);
                     try
                     {
                         using (var input = new BinaryReader(worker.StandardOutput.BaseStream))
@@ -93,7 +94,11 @@ namespace TrackpadForceClick
                 raster = Task.Run(delegate { return RenderPage(args[4], pageIndex, size); }).GetAwaiter().GetResult();
             }
             catch (LocalPreviewReadException ex) { issue = ex.Issue; Debug.WriteLine(ex); }
-            catch (Exception ex) { Debug.WriteLine(ex); }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(ex);
+                if (PreviewNetwork.IsRemote(args[4])) issue = PreviewNetwork.Issue(ex);
+            }
             try
             {
                 using (var output = new BinaryWriter(Console.OpenStandardOutput()))
@@ -122,7 +127,7 @@ namespace TrackpadForceClick
             if (!input.ReadBoolean())
             {
                 var issue = (LocalPreviewIssue)input.ReadByte();
-                if (issue != LocalPreviewIssue.PasswordRequired && issue != LocalPreviewIssue.Damaged)
+                if (issue != LocalPreviewIssue.PasswordRequired && issue != LocalPreviewIssue.Damaged && !PreviewNetwork.IsNetworkIssue(issue))
                     issue = LocalPreviewIssue.Unreadable;
                 throw new LocalPreviewReadException(issue, "无法读取 PDF 页面。");
             }
@@ -152,7 +157,7 @@ namespace TrackpadForceClick
 
         private static PdfRaster RenderPage(string path, int pageIndex, Size bounds)
         {
-            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            using (var file = PreviewNetwork.OpenRead(path, FileShare.ReadWrite | FileShare.Delete))
             using (var input = file.AsRandomAccessStream())
             {
                 PdfDocument document;

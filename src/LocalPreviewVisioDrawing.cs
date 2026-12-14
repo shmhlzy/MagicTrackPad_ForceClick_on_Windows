@@ -386,7 +386,15 @@ namespace TrackpadForceClick
             double pattern = shape.Value("FillPattern", 1);
             if (noFill || pattern == 0 || shape.Value("HideFill", 0) != 0) return null;
             if (pattern != 1 || shape.Value("FillGradientEnabled", 0) != 0) partial = true;
-            return BrushFor(shape.Raw("FillForegnd"), Colors.White, shape.Value("FillForegndTrans", 0));
+            string color = shape.Raw("FillForegnd");
+            // A themed master can omit its foreground while the instance saves
+            // the actual background color and white label/outline.
+            if ((color.Length == 0 || color == "Themed") && shape.Raw("FillBkgnd").Length != 0)
+            {
+                partial = true;
+                return BrushFor(shape.Raw("FillBkgnd"), Colors.White, shape.Value("FillBkgndTrans", 0));
+            }
+            return BrushFor(color, Colors.White, shape.Value("FillForegndTrans", 0));
         }
 
         private Brush BrushFor(string value, Color fallback, double transparency)

@@ -29,7 +29,12 @@ namespace TrackpadForceClick
             {
                 File.WriteAllText(unique, "The second folder's unique file.");
                 File.WriteAllText(duplicate, "First candidate");
-                File.WriteAllText(otherDuplicate, "Second candidate");
+                File.WriteAllText(otherDuplicate, new string('B', 8192));
+                var modified = new DateTime(2025, 2, 4, 9, 30, 0);
+                File.SetLastWriteTime(duplicate, modified);
+                File.SetLastWriteTime(otherDuplicate, modified);
+                Directory.SetLastWriteTime(duplicateFolder, modified);
+                Directory.SetLastWriteTime(otherDuplicateFolder, modified.AddHours(1));
                 foreach (string mode in new[] { "open", "save" })
                     CheckSearchDialog(mode, root, fileQuery, unique, duplicate);
                 CheckSearchDialog("folder", root, folderQuery, uniqueFolder, duplicateFolder);
@@ -61,12 +66,16 @@ namespace TrackpadForceClick
                     Wait(delegate {
                         long handle;
                         if (fixture.HasExited) throw new InvalidOperationException("The search fixture exited early.");
-                        if (!File.Exists(ready) || !Int64.TryParse(File.ReadAllText(ready), out handle)) return false;
+                        if (!Int64.TryParse(ReadFixtureSignal(ready), out handle)) return false;
                         dialog = new IntPtr(handle);
                         return Native.IsWindowVisible(dialog) && Native.OwnedBy(dialog, fixture.Id);
                     }, 5000, "The search fixture did not show its dialog.");
 
                     var root = AutomationElement.FromHandle(dialog);
+                    var normalView = root.FindFirst(TreeScope.Descendants, ById("listview"));
+                    string firstFolder = Path.Combine(directory, "First folder");
+                    Require(normalView != null, "The ordinary picker view is missing.");
+                    VerifySearchResult(dialog, root, FindRow(normalView, firstFolder), firstFolder, SelectionIssue.None, false);
                     var search = root.FindFirst(TreeScope.Descendants, ById("SearchEditBox"));
                     Require(search != null, "The fixture search input is missing.");
                     var host = TreeWalker.RawViewWalker.GetParent(search);
@@ -103,11 +112,26 @@ namespace TrackpadForceClick
                             (row == null ? "No matching row." : "Visible bounds: " + row.Current.BoundingRectangle +
                                 ", grouped: " + IsGroupedSearchRow(row)));
                         VerifySearchResult(dialog, root, row, unique, SelectionIssue.None);
-                        VerifySearchResult(dialog, root, FindRow(scope, duplicate), null, SelectionIssue.AmbiguousPickerItem);
+                        var duplicateRow = FindRow(scope, duplicate);
+                        Require(PickerSearchSelection.ResultDirectory(duplicateRow) == null &&
+                            PickerSearchSelection.ResultPath(duplicateRow, null) == null, "The name-only fixture exposed a result path.");
+                        VerifySearchResult(dialog, root, duplicateRow, null, SelectionIssue.AmbiguousPickerItem);
                         Console.WriteLine("Verified {0} picker, {1} search results, exact nested path and ambiguous duplicates", mode, state);
+                        VerifyDuplicateMetadata(dialog, root, request, response, directory, duplicate, mode, grouped);
                     }
 
-                    if (mode == "open") VerifySearchPathColumn(dialog, root, request, response, directory, duplicate);
+                    if (mode == "open")
+                    {
+                        File.WriteAllText(request, "date-only");
+                        Wait(() => ReadFixtureSignal(response) == "date-only", 2500, "Could not show only the modified time.");
+                        var row = FindRow(root.FindFirst(TreeScope.Descendants, ById("listview")), duplicate);
+                        Require(ShellSelection.ColumnValue(row, "System.Size") == null &&
+                            ShellSelection.ColumnValue(row, "System.DateModified") != null &&
+                            PickerSearchSelection.ResultDirectory(row) == null, "Unexpected date-only columns.");
+                        VerifySearchResult(dialog, root, row, null, SelectionIssue.AmbiguousPickerItem);
+                        Console.WriteLine("Verified identical captions and displayed times cannot pick an arbitrary file.");
+                        VerifySearchPathColumn(dialog, root, request, response, directory, duplicate);
+                    }
                 }
                 finally
                 {
@@ -121,6 +145,52 @@ namespace TrackpadForceClick
                     File.Delete(submit);
                 }
             }
+        }
+
+        private static void VerifyDuplicateMetadata(IntPtr dialog, AutomationElement root, string request, string response,
+            string directory, string first, string mode, bool grouped)
+        {
+            string state = grouped ? "metadata-grouped" : "metadata-ungrouped";
+            File.WriteAllText(request, state);
+            Wait(() => ReadFixtureSignal(response) == state, 2500, "Could not display the test metadata column.");
+            string name = Path.GetFileName(first);
+            string second = Path.Combine(directory, "Second folder", name);
+            var condition = new AndCondition(itemType, new OrCondition(
+                new PropertyCondition(AutomationElement.NameProperty, name),
+                new PropertyCondition(AutomationElement.NameProperty, Path.GetFileNameWithoutExtension(name))));
+            AutomationElementCollection rows = null;
+            Wait(delegate {
+                var list = root.FindFirst(TreeScope.Descendants, ById("listview"));
+                if (list == null) return false;
+                rows = list.FindAll(TreeScope.Descendants, condition);
+                return rows.Count == 2 && IsGroupedSearchRow(rows[0]) == grouped &&
+                    PickerRowMetadata.Read(rows[0]) != null && PickerRowMetadata.Read(rows[1]) != null;
+            }, 3500, "The picker did not expose both test rows with metadata.");
+            string previous = null;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                Require(PickerSearchSelection.ResultDirectory(row) == null &&
+                    PickerSearchSelection.ResultPath(row, null) == null, "A duplicate test row leaked its path.");
+                ((SelectionItemPattern)row.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+                Wait(() => (bool)row.GetCurrentPropertyValue(SelectionItemPattern.IsSelectedProperty), 1500,
+                    "The test host did not select the requested duplicate.");
+                // Only the fixture owns IFileDialog. Its independent answer is
+                // checked against the external resolver, never passed into it.
+                string command = "selected-" + i;
+                File.WriteAllText(request, command);
+                string selection = null;
+                Wait(delegate {
+                    string reply = ReadFixtureSignal(response);
+                    if (reply == null || !reply.StartsWith(command + "|", StringComparison.Ordinal)) return false;
+                    selection = reply.Substring(command.Length + 1);
+                    return SameFixturePath(selection, first) || SameFixturePath(selection, second);
+                }, 2000, "The fixture could not independently identify its selected file.");
+                Require(previous == null || !SameFixturePath(previous, selection), "Both duplicates resolved to the same path.");
+                previous = selection;
+                VerifySearchResult(dialog, root, row, selection, SelectionIssue.None);
+            }
+            Console.WriteLine("Verified both {0} duplicates against the host selection, {1}, without paths.", mode, state);
         }
 
         private static void VerifySearchPathColumn(IntPtr dialog, AutomationElement root, string request, string response,
@@ -175,7 +245,7 @@ namespace TrackpadForceClick
         }
 
         private static void VerifySearchResult(IntPtr dialog, AutomationElement root, AutomationElement row,
-            string expected, SelectionIssue expectedIssue)
+            string expected, SelectionIssue expectedIssue, bool searching = true)
         {
             object scroll;
             if (row.Current.IsOffscreen && row.TryGetCurrentPattern(ScrollItemPattern.Pattern, out scroll))
@@ -200,18 +270,19 @@ namespace TrackpadForceClick
             var target = new PreviewTarget { Foreground = dialog, ForegroundAtDown = dialog, ShellView = view, Hit = view,
                 CommonPicker = true, Point = new Point((int)(bounds.Left + bounds.Width / 2), (int)(bounds.Top + bounds.Height / 2)) };
             target.PickerPreparedLocation = CommonPickerSelection.WarmLocation(target);
-            Require(PickerSearchSelection.IsSearchLocation(target.PickerPreparedLocation), "The fixture is not in a confirmed search location.");
+            Require(target.PickerPreparedLocation != null && PickerSearchSelection.IsSearchLocation(target.PickerPreparedLocation) == searching,
+                "The fixture did not publish the expected folder or search location.");
             var nameField = NameField(root);
             object fileName = ReadValue(nameField);
             object selected = row.GetCurrentPropertyValue(SelectionItemPattern.IsSelectedProperty, true);
             SelectionIssue issue;
             string actual = ShellSelection.Read(target, cached, out issue);
-            Require(String.Equals(actual, expected, StringComparison.OrdinalIgnoreCase) && issue == expectedIssue,
-                "Unexpected result from the live search row: " + issue + ".");
+            Require(SameFixturePath(actual, expected) && issue == expectedIssue,
+                "Unexpected result from the live picker row. Expected " + expectedIssue + ", got " + issue + ".");
             if (expected != null) VerifySearchPreview(target, cached, expected);
-            Require(Object.Equals(fileName, ReadValue(nameField)) &&
-                Object.Equals(selected, row.GetCurrentPropertyValue(SelectionItemPattern.IsSelectedProperty, true)),
-                "Search preview changed the dialog selection or file name.");
+            Require(Object.Equals(fileName, ReadValue(nameField)), "Preview changed the dialog file name.");
+            Require(Object.Equals(selected, row.GetCurrentPropertyValue(SelectionItemPattern.IsSelectedProperty, true)),
+                "Preview changed the selected file row.");
         }
 
         private static void VerifySearchPreview(PreviewTarget target, AutomationElement row, string expected)
@@ -220,7 +291,7 @@ namespace TrackpadForceClick
             var preparation = new PreviewPreparation(target, false,
                 delegate(PreviewTarget snapshot, AutomationElement ignored, out SelectionIssue issue) {
                     string file = ShellSelection.Read(snapshot, row, out issue);
-                    Require(String.Equals(file, expected, StringComparison.OrdinalIgnoreCase), "The preview dispatched a different search result.");
+                    Require(SameFixturePath(file, expected), "The preview dispatched a different picker item.");
                     return file;
                 }, snapshot => Native.IsWindowVisible(snapshot.Foreground) && Native.IsWindowVisible(snapshot.ShellView));
             string status = null;
@@ -237,6 +308,83 @@ namespace TrackpadForceClick
             }
             finally { session.Close(); }
             Wait(() => !Native.IsWindowVisible(window), 2500, "The search preview did not close after release.");
+        }
+
+        private static bool SameFixturePath(string actual, string expected)
+        {
+            return String.Equals(actual, expected, StringComparison.OrdinalIgnoreCase) ||
+                (PreviewNetwork.IsRemote(actual) && PreviewNetwork.IsRemote(expected) &&
+                String.Equals(PreviewNetwork.UniversalPath(actual), PreviewNetwork.UniversalPath(expected), StringComparison.OrdinalIgnoreCase));
+        }
+
+        internal static void RunNetworkDialog(string path)
+        {
+            RunInitialFolderDialog("open", path, false);
+        }
+
+        internal static void RunRestored(string mode, string path)
+        {
+            if (mode != "open" && mode != "save" && mode != "folder") throw new ArgumentException("Unexpected dialog mode.");
+            RunInitialFolderDialog(mode, path, true);
+        }
+
+        private static void RunInitialFolderDialog(string mode, string path, bool expectStaleNavigation)
+        {
+            string ready = Path.Combine(Path.GetTempPath(), "TrackpadForceClick-picker-initial-" + Guid.NewGuid().ToString("N"));
+            string fixtureMode = expectStaleNavigation ? "restore-" + mode : mode;
+            string launch = "--common-picker-fixture " + fixtureMode + " " + Preview.QuoteItemPath(Path.GetDirectoryName(path)) + " " + Preview.QuoteItemPath(ready);
+            using (var fixture = Process.Start(new ProcessStartInfo(Application.ExecutablePath, launch) { UseShellExecute = false }))
+            {
+                IntPtr dialog = IntPtr.Zero;
+                try
+                {
+                    Wait(delegate {
+                        long handle;
+                        if (fixture.HasExited) throw new InvalidOperationException("The picker fixture exited early.");
+                        if (!Int64.TryParse(ReadFixtureSignal(ready), out handle)) return false;
+                        dialog = new IntPtr(handle);
+                        return Native.IsWindowVisible(dialog) && Native.OwnedBy(dialog, fixture.Id);
+                    }, 5000, "The picker fixture did not show its dialog.");
+                    var root = AutomationElement.FromHandle(dialog);
+                    var view = root.FindFirst(TreeScope.Descendants, ById("listview"));
+                    Require(view != null, "The initial picker view is missing.");
+                    if (expectStaleNavigation && mode != "folder")
+                        Wait(() => Equals(ReadValue(NameField(root)), InitialFileName), 2500,
+                            "The dialog did not finish restoring the initial file name.");
+                    var list = view.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.List));
+                    var row = FindRow(list ?? view, path, scrollToFind: expectStaleNavigation);
+                    var selected = expectStaleNavigation ? CheckRestoredNavigation(root) : null;
+                    VerifySearchResult(dialog, root, row, path, SelectionIssue.None, false);
+                    if (selected != null)
+                        Require(Equals(selected.GetCurrentPropertyValue(SelectionItemPattern.IsSelectedProperty, true), true),
+                            "The preview changed the selected navigation entry.");
+                    if (expectStaleNavigation)
+                        Console.WriteLine("Restored {0} dialog verified with a mismatched navigation tree.", mode);
+                }
+                finally
+                {
+                    if (!fixture.HasExited && Native.IsWindowVisible(dialog) && Native.OwnedBy(dialog, fixture.Id))
+                        Native.PostMessage(dialog, 0x0010, IntPtr.Zero, IntPtr.Zero);
+                    if (!fixture.WaitForExit(3000)) { fixture.Kill(); fixture.WaitForExit(); }
+                    File.Delete(ready);
+                }
+            }
+        }
+
+        private static AutomationElement CheckRestoredNavigation(AutomationElement root)
+        {
+            var address = root.FindFirst(TreeScope.Descendants,
+                new AndCondition(ById("1001"), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ToolBar)));
+            var tree = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Tree));
+            var selected = tree == null ? null : tree.FindFirst(TreeScope.Descendants,
+                new PropertyCondition(SelectionItemPattern.IsSelectedProperty, true));
+            string caption = address == null ? null : address.Current.Name;
+            Require(!String.IsNullOrEmpty(caption) && CommonPickerSelection.ParseAddress(caption) == null,
+                "Expected a localized folder address.");
+            string label = caption.Substring(caption.IndexOfAny(new[] { ':', '\uFF1A' }) + 1).Trim();
+            Require(selected == null || (selected.Current.Name != label && !Equals(ReadValue(selected), label)),
+                "Windows selected the matching navigation item. The mismatch did not occur.");
+            return selected;
         }
 
         private static Timer CreateSearchGroupingTimer(IFileDialog dialog, string control)
@@ -259,8 +407,27 @@ namespace TrackpadForceClick
                         Native.PostMessage(input, 0x0101, new IntPtr(13), new IntPtr(unchecked((int)0xc01c0001)));
                 }
                 string requested = ReadFixtureSignal(control + ".group");
+                if (string.IsNullOrEmpty(requested) || requested == last) return;
+                if (requested.StartsWith("selected-", StringComparison.Ordinal))
+                {
+                    IShellItem selected = null;
+                    try
+                    {
+                        dialog.GetCurrentSelection(out selected);
+                        string path;
+                        selected.GetDisplayName(0x80058000, out path); // SIGDN_FILESYSPATH
+                        File.WriteAllText(control + ".result", requested + "|" + path);
+                        last = requested;
+                    }
+                    catch (COMException) { }
+                    finally { if (selected != null) Marshal.ReleaseComObject(selected); }
+                    return;
+                }
                 bool pathColumn = requested == "path-column";
-                if (requested == last || (!pathColumn && requested != "grouped" && requested != "ungrouped")) return;
+                bool dateOnly = requested == "date-only";
+                bool metadata = requested == "metadata-grouped" || requested == "metadata-ungrouped";
+                bool group = requested == "grouped" || requested == "metadata-grouped";
+                if (!pathColumn && !metadata && !dateOnly && !group && requested != "ungrouped") return;
                 Guid service = new Guid("CDE725B0-CCC9-4519-917E-325D72FAB4CE"); // SID_SFolderView
                 Guid type = typeof(IFixtureFolderView).GUID;
                 var provider = dialog as IFixtureServiceProvider;
@@ -268,23 +435,23 @@ namespace TrackpadForceClick
                 if (provider == null || provider.QueryService(ref service, ref type, out view) != 0 || view == null) return;
                 try
                 {
+                    var columns = view as IFixtureColumnManager;
+                    var name = new FixturePropertyKey { Format = new Guid("B725F130-47EF-101A-A5F1-02608C9EEBAC"), Id = 10 };
+                    var modified = new FixturePropertyKey { Format = name.Format, Id = 14 };
+                    var size = new FixturePropertyKey { Format = name.Format, Id = 12 };
+                    var folder = new FixturePropertyKey { Format = new Guid("DABD30ED-0043-4789-A7F8-D013A4736622"), Id = 100 };
+                    var visible = metadata ? new[] { name, size, modified } : dateOnly ? new[] { name, modified } :
+                        pathColumn ? new[] { name, folder } : new[] { name };
+                    if (columns == null || view.SetCurrentViewMode(4) < 0 || columns.SetColumns(visible, (uint)visible.Length) < 0) return;
                     var key = new FixturePropertyKey();
-                    if (requested == "grouped")
+                    if (group)
                     {
                         key.Format = new Guid("B725F130-47EF-101A-A5F1-02608C9EEBAC");
                         key.Id = 10; // System.ItemNameDisplay
                     }
                     const uint noGrouping = 0x100000;
-                    if (view.SetCurrentFolderFlags(noGrouping, requested == "grouped" ? 0 : noGrouping) < 0 ||
+                    if (view.SetCurrentFolderFlags(noGrouping, group ? 0 : noGrouping) < 0 ||
                         view.SetGroupBy(ref key, true) < 0) return;
-                    if (pathColumn)
-                    {
-                        var columns = view as IFixtureColumnManager;
-                        if (columns == null || view.SetCurrentViewMode(4) < 0 || columns.SetColumns(new[] {
-                            new FixturePropertyKey { Format = new Guid("B725F130-47EF-101A-A5F1-02608C9EEBAC"), Id = 10 },
-                            new FixturePropertyKey { Format = new Guid("DABD30ED-0043-4789-A7F8-D013A4736622"), Id = 100 }
-                        }, 2) < 0) return;
-                    }
                     last = requested;
                     File.WriteAllText(control + ".result", requested);
                 }

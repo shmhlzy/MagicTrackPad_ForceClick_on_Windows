@@ -62,7 +62,7 @@ namespace TrackpadForceClick
             {
                 try
                 {
-                    using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    using (var stream = PreviewNetwork.OpenRead(path, FileShare.ReadWrite | FileShare.Delete))
                     {
                         fileBytes = stream.Length;
                         bool raw = IsRaw(path);
@@ -170,7 +170,7 @@ namespace TrackpadForceClick
         {
             try
             {
-                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                using (var stream = PreviewNetwork.OpenRead(path, FileShare.Read | FileShare.Delete))
                 {
                     if (stream.Length > 8 * 1024 * 1024) return null;
                     using (var icon = new Icon(stream, Math.Min(256, limit.Width), Math.Min(256, limit.Height)))
@@ -192,7 +192,8 @@ namespace TrackpadForceClick
         {
             try
             {
-                using (var stream = PeekRawPreview.OpenJpeg(path))
+                int outer;
+                using (var stream = PeekRawPreview.OpenJpeg(path, out outer))
                 {
                     if (stream == null) return null;
                     var decoder = new JpegBitmapDecoder(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.OnDemand);
@@ -200,7 +201,7 @@ namespace TrackpadForceClick
                     var frame = decoder.Frames[0];
                     var size = new Size(frame.PixelWidth, frame.PixelHeight);
                     if ((long)size.Width * size.Height > 80000000) return null;
-                    int orientation = GetOrientation(frame);
+                    int orientation = GetOrientation(frame, outer >= 1 && outer <= 8 ? outer : 1);
                     if (orientation >= 5) maxPixels = new Size(maxPixels.Height, maxPixels.Width);
                     return DecodeAtSize(stream, size, maxPixels, orientation);
                 }
@@ -222,7 +223,7 @@ namespace TrackpadForceClick
         {
             try
             {
-                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var stream = PreviewNetwork.OpenRead(path, FileShare.ReadWrite | FileShare.Delete))
                 {
                     var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.OnDemand);
                     if (decoder.Frames.Count == 0) return null;
@@ -316,12 +317,12 @@ namespace TrackpadForceClick
             return new Size(Math.Min(fittedWidth, max.Width), Math.Min(fittedHeight, max.Height));
         }
 
-        private static int GetOrientation(BitmapFrame frame)
+        private static int GetOrientation(BitmapFrame frame, int fallback = 1)
         {
             try
             {
                 var metadata = frame.Metadata as BitmapMetadata;
-                if (metadata == null) return 1;
+                if (metadata == null) return fallback;
                 object value = metadata.GetQuery("/app1/ifd/{ushort=274}") ?? metadata.GetQuery("/ifd/{ushort=274}");
                 if (value is ushort)
                 {
@@ -332,7 +333,7 @@ namespace TrackpadForceClick
             catch (NotSupportedException) { }
             catch (ArgumentException) { }
             catch (COMException) { }
-            return 1;
+            return fallback;
         }
 
         private static BitmapSource ApplyOrientation(BitmapSource source, int orientation)

@@ -3,10 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows.Media.Imaging;
-using System.Windows.Threading;
 using System.Xml;
 using PixelSize = System.Drawing.Size;
 using Xml = TrackpadForceClick.OfficePreviewXml;
@@ -22,65 +20,50 @@ namespace TrackpadForceClick
 
     internal static class LocalPreviewWord
     {
-        private static readonly SemaphoreSlim Renderer = new SemaphoreSlim(1, 1);
-
         internal static LocalPreviewContent Render(ZipArchive archive, string part, LocalPreviewContent fallback, PixelSize pixels,
             Action<LocalPreviewContent> firstPage, CancellationToken token)
         {
-            ZipArchiveEntry entry = archive.GetEntry(part);
+            ZipArchiveEntry entry = LocalPreviewOffice.Part(archive, part);
             if (entry == null) return fallback;
-            Renderer.Wait(token);
+            // The caller owns both the archive and the STA rendering budget.
+            LocalPreviewContent output = fallback;
+            LocalPreviewContent preliminary = null;
             try
             {
-                LocalPreviewContent output = fallback;
-                OperationCanceledException stopped = null;
-                var layoutThread = new Thread(delegate() {
-                    LocalPreviewContent preliminary = null;
+                XmlDocument links = LocalPreviewOffice.ReadOptionalMetadata(archive, LocalPreviewOffice.RelationshipsPath(part), token);
+                string stylesPath = LocalPreviewOffice.FindTarget(links, part, null, "styles") ?? "word/styles.xml";
+                XmlDocument styles = LocalPreviewOffice.ReadOptionalMetadata(archive, stylesPath, token);
+                var theme = LocalPreviewOffice.ReadTheme(archive, part, links, token);
+                if (firstPage != null)
+                {
                     try
                     {
-                        XmlDocument links = LocalPreviewOffice.ReadOptionalMetadata(archive, LocalPreviewOffice.RelationshipsPath(part), token);
-                        string stylesPath = LocalPreviewOffice.FindTarget(links, part, null, "styles") ?? "word/styles.xml";
-                        XmlDocument styles = LocalPreviewOffice.ReadOptionalMetadata(archive, stylesPath, token);
-                        var theme = LocalPreviewOffice.ReadTheme(archive, part, links, token);
-                        if (firstPage != null)
+                        var quick = ReadDocument(entry, false, token);
+                        var quickLayout = new WordPreviewLayout(archive, part, links, styles, theme, false, token);
+                        BitmapSource image = quickLayout.Draw(quick, pixels);
+                        if (image != null)
                         {
-                            try
-                            {
-                                var quick = ReadDocument(entry, false, token);
-                                var quickLayout = new WordPreviewLayout(archive, part, links, styles, theme, false, token);
-                                BitmapSource image = quickLayout.Draw(quick, pixels);
-                                if (image != null)
-                                {
-                                    preliminary = WithPage(fallback, image, WordPreviewState.Preliminary);
-                                    token.ThrowIfCancellationRequested();
-                                    firstPage(preliminary);
-                                }
-                            }
-                            catch (OperationCanceledException) { throw; }
-                            catch (Exception ex) { Debug.WriteLine(ex); }
+                            preliminary = WithPage(fallback, image, WordPreviewState.Preliminary);
+                            token.ThrowIfCancellationRequested();
+                            firstPage(preliminary);
                         }
-                        token.ThrowIfCancellationRequested();
-                        var document = ReadDocument(entry, true, token);
-                        var layout = new WordPreviewLayout(archive, part, links, styles, theme, true, token);
-                        BitmapSource page = layout.Draw(document, pixels);
-                        if (page != null)
-                            output = WithPage(fallback, page, document.Partial || layout.Partial
-                                ? WordPreviewState.Partial : WordPreviewState.Paginated);
                     }
-                    catch (OperationCanceledException ex) { stopped = ex; }
+                    catch (OperationCanceledException) { throw; }
                     catch (Exception ex) { Debug.WriteLine(ex); }
-                    finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); }
-                    if (output == fallback && preliminary != null)
-                        output = WithPage(fallback, preliminary.PageImage, WordPreviewState.Partial);
-                }) { IsBackground = true, Name = "TrackpadForceClick.WordPage" };
-                layoutThread.SetApartmentState(ApartmentState.STA);
-                layoutThread.Start();
-                layoutThread.Join();
-                if (stopped != null) ExceptionDispatchInfo.Capture(stopped).Throw();
+                }
                 token.ThrowIfCancellationRequested();
-                return output;
+                var document = ReadDocument(entry, true, token);
+                var layout = new WordPreviewLayout(archive, part, links, styles, theme, true, token);
+                BitmapSource page = layout.Draw(document, pixels);
+                if (page != null)
+                    output = WithPage(fallback, page, document.Partial || layout.Partial
+                        ? WordPreviewState.Partial : WordPreviewState.Paginated);
             }
-            finally { Renderer.Release(); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { Debug.WriteLine(ex); }
+            if (output == fallback && preliminary != null)
+                output = WithPage(fallback, preliminary.PageImage, WordPreviewState.Partial);
+            return output;
         }
 
         private static LocalPreviewContent WithPage(LocalPreviewContent original, BitmapSource image, WordPreviewState state)

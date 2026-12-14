@@ -25,9 +25,10 @@ namespace TrackpadForceClick
                 CheckLegacyWord(root);
                 CheckLegacyExcel(root);
                 CheckLegacySlides(root);
+                CheckLegacyVisioTemplate(root);
                 CheckFormattingBudgets(root);
                 CheckRenderCancellation();
-                return 29;
+                return 37;
             }
             finally { Directory.Delete(root, true); }
         }
@@ -114,6 +115,9 @@ namespace TrackpadForceClick
             LocalPreviewContent content = Read(path);
             Require(content.Kind == LocalPreviewKind.Office && content.Text == marker && content.PageImage.IsFrozen,
                 "real CFB stream path and UTF-16 Word piece table bound the main story");
+            string template = Path.ChangeExtension(path, ".dot");
+            File.Copy(path, template);
+            Require(Read(template).Text == marker, "Word template reads the document stream");
             Put(word, 10, (ushort)0x0100);
             string locked = Path.Combine(root, "protected.doc");
             WriteStorage(locked, new[] { "WordDocument", "0Table" }, new[] { word, clx });
@@ -141,6 +145,9 @@ namespace TrackpadForceClick
             LocalPreviewContent result = Read(path);
             Require(result.Excel != null && result.Excel.Drawing.IsFrozen && result.Table[0][0] == "甲乙",
                 "BIFF8 ignores hidden sheets and follows a Unicode SST continuation");
+            string template = Path.ChangeExtension(path, ".xlt");
+            File.Copy(path, template);
+            Require(Read(template).Table[0][0] == "甲乙", "Excel template renders the first visible worksheet");
             Require(result.Table[1][0].Contains("37.50%") || result.Table[1][0].Contains("37,50%"),
                 "BIFF8 previews a cached formula result using its saved percentage format");
             var draw = new DrawingVisual();
@@ -179,7 +186,7 @@ namespace TrackpadForceClick
             byte[] edit = Ppt(4085, 0, WithWriter(w => { w.Write(0L); w.Write(0); w.Write(persistAt); w.Write(1); w.Write(4); w.Write(0); }));
             byte[] caller = Ppt(4086, 0, WithWriter(w => { w.Write(20); w.Write(0xe391c05fU); w.Write(editAt); }));
             byte[] document = Join(doc, later, first, directory, edit);
-            foreach (string ext in new[] { ".ppt", ".pps" })
+            foreach (string ext in new[] { ".ppt", ".pps", ".pot" })
             {
                 string path = Path.Combine(root, "sample" + ext);
                 WriteStorage(path, new[] { "Current User", "PowerPoint Document" }, new[] { caller, document });
@@ -197,8 +204,32 @@ namespace TrackpadForceClick
             string locked = Path.Combine(root, "protected.ppt");
             WriteStorage(locked, new[] { "Current User", "PowerPoint Document" }, new[] { encrypted, document });
             Require(Read(locked).Issue == LocalPreviewIssue.PasswordRequired, "binary PowerPoint keeps the separate password result");
-            Require(LocalPreviewContent.Classify("sample.vsd", null) == LocalPreviewKind.Details,
-                "legacy Visio remains on the existing file details route");
+            Require(LocalPreviewContent.Classify("sample.vsd", null) == LocalPreviewKind.Visio,
+                "legacy Visio supports stored thumbnails");
+        }
+
+        private static void CheckLegacyVisioTemplate(string root)
+        {
+            string template = Path.Combine(root, "saved.vst");
+            byte[] summary = WithWriter(w => {
+                w.Write((ushort)0xfffe); w.Write(new byte[22]); w.Write(1);
+                w.Write(new Guid("F29F85E0-4FF9-1068-AB91-08002B27B3D9").ToByteArray());
+                w.Write(48);
+                w.Write(76); w.Write(1); w.Write(17); w.Write(16);
+                w.Write(0x47); w.Write(52); w.Write(-1); w.Write(8);
+                w.Write(40); w.Write(1); w.Write(1); w.Write((ushort)1); w.Write((ushort)24);
+                w.Write(new byte[24]); w.Write(SolidPixels(1, 1));
+            });
+            WriteStorage(template, new[] { "\u0005SummaryInformation" }, new[] { summary });
+            var preview = Read(template);
+            Require(preview.Kind == LocalPreviewKind.Visio && HasColor(preview.PageImage, 31, 151, 106),
+                "legacy Visio template reads the saved compound DIB preview");
+            foreach (string ext in new[] { ".vsd", ".vss" })
+            {
+                string copy = Path.ChangeExtension(template, ext);
+                File.Copy(template, copy);
+                Require(HasColor(Read(copy).PageImage, 31, 151, 106), "legacy Visio thumbnail " + ext);
+            }
         }
 
         private static void CheckFormattingBudgets(string root)

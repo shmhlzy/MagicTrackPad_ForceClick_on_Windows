@@ -376,6 +376,8 @@ namespace TrackpadForceClick
             imageInformation.Text = text ?? string.Empty;
         }
 
+        internal void CancelPageWait() { if (contentView != null) contentView.CancelPageWait(); }
+
         internal void SetContent(LocalPreviewContent content)
         {
             if (contentView == null || disposed || closing || content == null) return;
@@ -383,7 +385,8 @@ namespace TrackpadForceClick
                 (content.Text == null || content.Text.Length <= 4096);
             bool smallArchive = content.Kind == LocalPreviewKind.Archive &&
                 (content.Entries == null || content.Entries.Length <= 48);
-            if (animationComplete || content.Kind == LocalPreviewKind.Details || smallText || smallArchive ||
+            bool cadStatus = content.Kind == LocalPreviewKind.Cad && content.PageImage == null;
+            if (animationComplete || content.Kind == LocalPreviewKind.Details || smallText || smallArchive || cadStatus ||
                 content.PowerPoint == PowerPointPreviewState.Loading)
             {
                 pendingContent = null;

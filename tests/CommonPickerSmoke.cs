@@ -69,7 +69,7 @@ namespace TrackpadForceClick
                         Wait(delegate {
                             long hwnd;
                             if (fixture.HasExited) throw new InvalidOperationException("The shortcut test dialog exited.");
-                            if (!File.Exists(ready) || !long.TryParse(File.ReadAllText(ready), out hwnd)) return false;
+                            if (!long.TryParse(ReadFixtureSignal(ready), out hwnd)) return false;
                             dialog = new IntPtr(hwnd);
                             return Native.IsWindowVisible(dialog) && Native.OwnedBy(dialog, fixture.Id);
                         }, 5000, "The shortcut test dialog did not become visible.");
@@ -286,7 +286,7 @@ namespace TrackpadForceClick
                     Wait(delegate {
                         long handle;
                         if (fixture.HasExited) throw new InvalidOperationException("The picker fixture exited before showing its dialog.");
-                        if (!File.Exists(ready) || !long.TryParse(File.ReadAllText(ready), out handle)) return false;
+                        if (!long.TryParse(ReadFixtureSignal(ready), out handle)) return false;
                         dialog = new IntPtr(handle);
                         return Native.IsWindowVisible(dialog) && Native.OwnedBy(dialog, fixture.Id);
                     }, 5000, "The " + mode + " picker did not become visible.");
@@ -400,8 +400,7 @@ namespace TrackpadForceClick
                 Wait(delegate { return preview.FirstFrameMilliseconds >= 0 || preview.IsClosed; }, 3500,
                     "Timed out waiting for the measured preview.");
                 window = preview.WindowHandle;
-                bool correct = preview.FirstFrameMilliseconds >= 0 && target.ResolvedItem != null &&
-                    string.Equals(target.ResolvedItem.FilePath, path, StringComparison.OrdinalIgnoreCase);
+                bool correct = preview.FirstFrameMilliseconds >= 0 && SameFixturePath(PreviewedFile(preview), path);
                 Console.WriteLine("{0} {1} ({2} extra files): {3}. Foreground to down {4} ms, deep to sample {5} ms, " +
                     "selection {6} ms, dispatch {7} ms, first frame {8} ms, attempts {9}. {10}", mode, press, fillerCount,
                     correct ? "PASS" : "MISS", afterForeground, pressClock.ElapsedMilliseconds, preview.SelectionMilliseconds,
@@ -450,7 +449,7 @@ namespace TrackpadForceClick
             Require(SetPhysicalCursorPos(point.X, point.Y), "Could not position the pointer over the fixture control.");
         }
 
-        private static AutomationElement FindRow(AutomationElement list, string path)
+        private static AutomationElement FindRow(AutomationElement list, string path, bool scrollToFind = false)
         {
             string leaf = Path.GetFileName(path);
             var name = new OrCondition(new PropertyCondition(AutomationElement.NameProperty, leaf),
@@ -458,6 +457,18 @@ namespace TrackpadForceClick
             AutomationElement row = null;
             Wait(delegate {
                 row = list.FindFirst(TreeScope.Descendants, new AndCondition(itemType, name));
+                if (scrollToFind)
+                {
+                    object pattern;
+                    if (row == null && list.TryGetCurrentPattern(ScrollPattern.Pattern, out pattern))
+                    {
+                        var scroll = (ScrollPattern)pattern;
+                        if (scroll.Current.VerticallyScrollable && scroll.Current.VerticalScrollPercent < 100)
+                            scroll.ScrollVertical(ScrollAmount.LargeIncrement);
+                    }
+                    if (row != null && row.Current.IsOffscreen && row.TryGetCurrentPattern(ScrollItemPattern.Pattern, out pattern))
+                        ((ScrollItemPattern)pattern).ScrollIntoView();
+                }
                 return row != null && !row.Current.BoundingRectangle.IsEmpty;
             }, 2500, "The fixture row was not exposed: " + leaf);
             return row;
@@ -523,7 +534,7 @@ namespace TrackpadForceClick
                     4500, delegate { return "No preview for " + mode + " " + Path.GetFileName(path) + ". Status: " + status +
                         ". HWND chain: " + WindowChain(point); });
                 window = session.WindowHandle;
-                Require(opened == 1 && target.ResolvedItem != null && string.Equals(path, target.ResolvedItem.FilePath, StringComparison.OrdinalIgnoreCase),
+                Require(opened == 1 && SameFixturePath(PreviewedFile(session), path),
                     "The preview resolved a different file or dispatched more than once.");
                 var afterFocus = AutomationElement.FocusedElement;
                 bool focusUnchanged = focus == null ? afterFocus == null : afterFocus != null && Automation.Compare(focus, afterFocus);
@@ -553,6 +564,15 @@ namespace TrackpadForceClick
                     "The preview closed the picker or left another window active.");
             Console.WriteLine("Verified {0} / {1}, selection and focus preserved, {2}", mode, Directory.Exists(path) ? "folder" : "file",
                 closePicker ? "retained preview closed automatically with picker" : "preview closed on release");
+        }
+
+        private static string PreviewedFile(PreviewSession session)
+        {
+            // Selection runs on a snapshot. The session, rather than the press
+            // target held by this fixture, owns the path returned by the worker.
+            var field = typeof(PreviewSession).GetField("selectedFile",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            return (string)field.GetValue(session);
         }
 
         private static string WindowChain(Point point)
@@ -657,14 +677,16 @@ namespace TrackpadForceClick
                     deadline.Start();
                     publish.Start();
                     bool search = mode.StartsWith("search-", StringComparison.Ordinal);
-                    ShowDialog(search ? mode.Substring("search-".Length) : mode, directory, owner.Handle, search ? ready : null);
+                    bool restore = mode.StartsWith("restore-", StringComparison.Ordinal);
+                    string kind = search || restore ? mode.Substring(mode.IndexOf('-') + 1) : mode;
+                    ShowDialog(kind, directory, owner.Handle, search ? ready : null, restore);
                     owner.Close();
                 }); };
                 Application.Run(owner);
             }
         }
 
-        private static void ShowDialog(string mode, string directory, IntPtr owner, string searchControl = null)
+        private static void ShowDialog(string mode, string directory, IntPtr owner, string searchControl = null, bool restore = false)
         {
             bool save = mode == "save";
             bool folders = mode == "folder";
@@ -674,7 +696,7 @@ namespace TrackpadForceClick
             IShellItem folder = null;
             try
             {
-                if (searchControl != null)
+                if (searchControl != null || restore)
                 {
                     Guid fixtureId = Guid.NewGuid();
                     dialog.SetClientGuid(ref fixtureId);
@@ -720,7 +742,11 @@ namespace TrackpadForceClick
         }
 
         [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IShellItem { }
+        private interface IShellItem
+        {
+            void BindToHandler(); void GetParent();
+            void GetDisplayName(uint format, [MarshalAs(UnmanagedType.LPWStr)] out string name);
+        }
 
         [ComImport, Guid("42F85136-DB7E-439C-85F1-E4075D135FC8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IFileDialog

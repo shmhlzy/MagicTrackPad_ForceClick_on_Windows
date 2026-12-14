@@ -25,9 +25,13 @@ namespace TrackpadForceClick
             PreviewTarget current = covered
                 ? (Native.GetPhysicalCursorPos(out physicalPoint)
                     ? Preview.CaptureBehindRetainedPreview(physicalPoint, target.CoveringRetainedWindow, target.ForegroundAtDown) : null)
-                : target.DesktopFromPointer ? Preview.CaptureDesktopAtPoint(target.ForegroundAtDown) :
+                : target.Search != SearchSource.None ? SearchResultSelection.Capture(target.Foreground, target.ForegroundAtDown) :
+                  target.DesktopFromPointer ? Preview.CaptureDesktopAtPoint(target.ForegroundAtDown) :
                     target.CommonPicker ? Preview.CapturePickerAtPoint(target.Foreground, target.ForegroundAtDown) :
                     target.ExplorerFromPointer ? Preview.CaptureExplorerAtPoint(target.Foreground,target.ForegroundAtDown) : Preview.Capture();
+            if (target.Search != SearchSource.None && (current == null || current.Search != target.Search || current.SearchPid != target.SearchPid ||
+                current.ShellView != target.ShellView || (!target.SearchBounds.IsEmpty && !target.SearchBounds.Contains(current.Point.X, current.Point.Y))))
+                return false;
             if (target.CommonPicker && (current == null || !current.CommonPicker || current.ShellView != target.ShellView ||
                 (!target.PickerRowBounds.IsEmpty && !target.PickerRowBounds.Contains(current.Point.X, current.Point.Y))))
                 return false;
@@ -228,6 +232,7 @@ namespace TrackpadForceClick
         internal static string Read(PreviewTarget target, AutomationElement cachedItem, out SelectionIssue issue)
         {
             issue = SelectionIssue.None;
+            if (target.Search != SearchSource.None) return SearchResultSelection.Read(target, out issue);
             if (target.DesktopFromPointer) return ReadDesktopHit(target,out issue);
             if (target.ExplorerFromPointer) return ReadExplorerHit(target,cachedItem,out issue);
             if (target.CommonPicker) return ReadPickerHit(target, cachedItem, out issue);
@@ -298,7 +303,7 @@ namespace TrackpadForceClick
             // Explorer's virtual item can expose an Edit node long after the
             // real rename box has lost focus. Its existence alone cannot block
             // a press; Peek itself checks the native focused HWND and caret.
-            bool editing = foreground && Native.HasTextInputFocus(target.Foreground);
+            bool editing = foreground && Native.HasTextInputFocus(target.Foreground, target.ShellView);
             if (editing && target.HoverPosition != null) { issue = SelectionIssue.Editing; return null; }
             var focus = editing ? AutomationElement.FocusedElement : null;
             AutomationElement inlineEditor = null;

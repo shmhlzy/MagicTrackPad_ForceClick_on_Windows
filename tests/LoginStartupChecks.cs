@@ -14,7 +14,13 @@ namespace TrackpadForceClick
 
         internal static int Run()
         {
-            return CheckOptions() + CheckTransitions() + CheckManualTransitions() +
+            var files = ElevatedLoginTask.RuntimeFiles(typeof(LoginStartupChecks).Assembly.Location);
+            if (files.Count < 6 || ElevatedLoginTask.HashPayload(files, true).Length != 64) throw new Exception("CAD payload");
+            files[1] = files[2];
+            bool rejected = false;
+            try { ElevatedLoginTask.HashPayload(files, true); } catch (System.IO.IOException) { rejected = true; }
+            if (!rejected) throw new Exception("CAD hash mismatch accepted");
+            return 2 + CheckOptions() + CheckTransitions() + CheckManualTransitions() +
                 CheckTaskDefinition(ElevatedTaskKind.Logon) + CheckTaskDefinition(ElevatedTaskKind.Manual) +
                 CheckTaskNames() + CheckTaskPermissions(ElevatedTaskKind.Logon) + CheckTaskPermissions(ElevatedTaskKind.Manual) +
                 CheckManualTaskRecognition() + CheckManualTaskPermissionRecognition();

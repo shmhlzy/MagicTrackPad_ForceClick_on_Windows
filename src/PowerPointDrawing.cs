@@ -30,11 +30,12 @@ namespace TrackpadForceClick
             this.package = package;
             this.slidePart = slidePart;
             this.slide = slide;
-            layoutPart = package.Target(slidePart, "slideLayout");
-            masterPart = package.Target(layoutPart, "slideMaster");
+            bool layoutPreview = slide.LocalName == "sldLayout";
+            layoutPart = slide.LocalName == "sld" ? package.Target(slidePart, "slideLayout") : null;
+            masterPart = package.Target(layoutPreview ? slidePart : layoutPart, "slideMaster");
             layout = package.Read(layoutPart, optional: true);
             master = package.Read(masterPart, optional: true);
-            theme = package.Read(package.Target(masterPart, "theme"), optional: true);
+            theme = package.Read(package.Target(slide.LocalName == "sldMaster" ? slidePart : masterPart, "theme"), optional: true);
             partial = (layoutPart != null && layout == null) || (masterPart != null && master == null);
         }
 
@@ -110,7 +111,8 @@ namespace TrackpadForceClick
             foreach (XmlElement item in Xml.Children(tree))
             {
                 package.Token.ThrowIfCancellationRequested();
-                if (++shapes > ShapeLimit || depth >= GroupDepthLimit || elapsed.ElapsedMilliseconds >= RenderBudgetMs)
+                if (++shapes > ShapeLimit || depth >= GroupDepthLimit ||
+                    (!PreviewNetwork.IsReading && elapsed.ElapsedMilliseconds >= RenderBudgetMs))
                 {
                     partial = true;
                     return;

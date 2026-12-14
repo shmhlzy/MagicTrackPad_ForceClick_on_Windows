@@ -11,7 +11,7 @@ using System.Windows.Media.Imaging;
 
 namespace TrackpadForceClick
 {
-    internal enum LocalPreviewKind { None, Details, Text, Archive, Pdf, ShellItem, Office, Visio, RichDocument }
+    internal enum LocalPreviewKind { None, Details, Text, Archive, Pdf, ShellItem, Office, Visio, RichDocument, Cad }
     internal enum PowerPointPreviewState { None, Loading, Rendered, Partial, Fallback }
     internal enum WordPreviewState { None, Preliminary, Paginated, Partial }
 
@@ -53,6 +53,7 @@ namespace TrackpadForceClick
         internal LocalPreviewKind Kind;
         internal LocalPreviewIssue Issue;
         internal string Title, Summary, Text, PageTitle;
+        internal string CadFooter;
         internal string SpeakerNotes;
         internal PowerPointPreviewState PowerPoint;
         internal WordPreviewState Word;
@@ -66,12 +67,12 @@ namespace TrackpadForceClick
 
         internal static bool IsPaged(LocalPreviewKind kind)
         {
-            return kind == LocalPreviewKind.Pdf || kind == LocalPreviewKind.Visio;
+            return kind == LocalPreviewKind.Pdf || kind == LocalPreviewKind.Visio || kind == LocalPreviewKind.Cad;
         }
 
         internal static bool IsOfficePackage(string extension)
         {
-            return LocalPreviewOffice.Supports(extension) || string.Equals(extension, ".vsdx", StringComparison.OrdinalIgnoreCase);
+            return LocalPreviewOffice.Supports(extension) || LocalPreviewVisio.SupportsPackage(extension);
         }
 
         // Selection has already established the Shell item. Do not touch the
@@ -85,12 +86,14 @@ namespace TrackpadForceClick
             if (TextExtensions.Contains(extension)) return LocalPreviewKind.Text;
             if (LocalPreviewSevenZip.Supports(extension)) return LocalPreviewKind.Archive;
             if (LocalPreviewOffice.Supports(extension) || LocalPreviewLegacyOffice.Supports(extension)) return LocalPreviewKind.Office;
+            if (LocalPreviewVisio.SupportsPackage(extension) || LocalPreviewVisio.SupportsLegacy(extension))
+                return LocalPreviewKind.Visio;
             switch (extension.ToLowerInvariant())
             {
                 case ".exe": case ".lnk": case ".url": return LocalPreviewKind.Details;
                 case ".zip": return LocalPreviewKind.Archive;
                 case ".pdf": return LocalPreviewKind.Pdf;
-                case ".vsdx": return LocalPreviewKind.Visio;
+                case ".dwg": case ".dwt": case ".dwf": case ".dwfx": case ".dxf": return LocalPreviewKind.Cad;
                 case ".rtf": case ".mht": case ".mhtml": case ".htm": case ".html": return LocalPreviewKind.RichDocument;
                 default: return LocalPreviewKind.Details;
             }
@@ -106,6 +109,7 @@ namespace TrackpadForceClick
                 case LocalPreviewKind.Text: return ReadText(path, token);
                 case LocalPreviewKind.Archive: return ReadArchive(path, token);
                 case LocalPreviewKind.Office: return ReadOffice(path, token, limit);
+                case LocalPreviewKind.Visio: return LocalPreviewVisio.Read(path, 0, limit ?? new System.Drawing.Size(1600, 1200), token);
                 case LocalPreviewKind.RichDocument: return LocalPreviewRichDocument.Read(path, limit, token);
                 default: throw new ArgumentOutOfRangeException("kind");
             }
@@ -138,6 +142,7 @@ namespace TrackpadForceClick
 
         internal static LocalPreviewContent ReadCloudDetails(string path, PreviewFileAvailability snapshot, CancellationToken token)
         {
+            path = path ?? string.Empty;
             token.ThrowIfCancellationRequested();
             bool hasMetadata = snapshot != null && snapshot.HasMetadata;
             bool directory = hasMetadata && (snapshot.Attributes & FileAttributes.Directory) != 0;
@@ -156,7 +161,8 @@ namespace TrackpadForceClick
                 details.Add(Detail("修改日期", snapshot.LastWriteTime.ToString("yyyy/MM/dd HH:mm:ss", CultureInfo.CurrentCulture)));
 
             LocalPreviewIssue issue = LocalPreviewIssue.Unreadable;
-            if (snapshot != null && snapshot.State == CloudAvailability.CloudOnly) issue = LocalPreviewIssue.CloudOnly;
+            if (snapshot != null && snapshot.Issue != LocalPreviewIssue.None) issue = snapshot.Issue;
+            else if (snapshot != null && snapshot.State == CloudAvailability.CloudOnly) issue = LocalPreviewIssue.CloudOnly;
             else if (snapshot != null && snapshot.State == CloudAvailability.Incomplete) issue = LocalPreviewIssue.CloudIncomplete;
             return new LocalPreviewContent {
                 Kind = LocalPreviewKind.Details, Title = DisplayName(path), Issue = issue,
@@ -174,7 +180,12 @@ namespace TrackpadForceClick
             // The worker has verified the physical attributes by this point.
             if (tryArchive && !directory && (string.Equals(extension, ".zip", StringComparison.OrdinalIgnoreCase) ||
                 LocalPreviewSevenZip.Supports(extension))) return ReadArchive(path, token);
-            if (tryArchive && !directory && LocalPreviewOffice.Supports(extension)) return ReadOffice(path, token, limit);
+            if (tryArchive && !directory && (LocalPreviewOffice.Supports(extension) || LocalPreviewLegacyOffice.Supports(extension)))
+                return ReadOffice(path, token, limit);
+            if (tryArchive && !directory && (LocalPreviewVisio.SupportsPackage(extension) || LocalPreviewVisio.SupportsLegacy(extension)))
+                return LocalPreviewVisio.Read(path, 0, limit ?? new System.Drawing.Size(1600, 1200), token);
+            if (tryArchive && !directory && (extension.Equals(".dwf", StringComparison.OrdinalIgnoreCase) || extension.Equals(".dwfx", StringComparison.OrdinalIgnoreCase)))
+                return LocalPreviewCad.Read(path, 0, limit ?? new System.Drawing.Size(1600, 1200), token);
             string type = directory ? "文件夹" :
                 string.Equals(extension, ".exe", StringComparison.OrdinalIgnoreCase) ? "应用程序" :
                 string.Equals(extension, ".url", StringComparison.OrdinalIgnoreCase) ? "Internet 快捷方式" :
@@ -373,10 +384,10 @@ namespace TrackpadForceClick
                 return summary.ToContent(path, new FileInfo(path).Length, complete);
             }
             catch (LocalPreviewReadException ex) { return ReadFallbackDetails(path, token, ex.Issue); }
-            catch (IOException) { return ReadFallbackDetails(path, token); }
+            catch (IOException) { if (PreviewNetwork.IsReading) throw; return ReadFallbackDetails(path, token); }
             catch (InvalidDataException) { return ReadFallbackDetails(path, token); }
-            catch (TimeoutException) { return ReadFallbackDetails(path, token); }
-            catch (System.ComponentModel.Win32Exception) { return ReadFallbackDetails(path, token); }
+            catch (TimeoutException) { if (PreviewNetwork.IsReading) throw; return ReadFallbackDetails(path, token); }
+            catch (System.ComponentModel.Win32Exception) { if (PreviewNetwork.IsReading) throw; return ReadFallbackDetails(path, token); }
             catch (DecoderFallbackException) { return ReadFallbackDetails(path, token); }
         }
 
@@ -390,7 +401,7 @@ namespace TrackpadForceClick
                     : LocalPreviewOffice.Read(path, token, limit, firstPage);
             }
             catch (LocalPreviewReadException ex) { return ReadFallbackDetails(path, token, ex.Issue); }
-            catch (IOException) { return ReadFallbackDetails(path, token); }
+            catch (IOException) { if (PreviewNetwork.IsReading) throw; return ReadFallbackDetails(path, token); }
             catch (InvalidDataException) { return ReadFallbackDetails(path, token); }
             catch (System.Xml.XmlException) { return ReadFallbackDetails(path, token); }
         }
@@ -399,6 +410,8 @@ namespace TrackpadForceClick
             LocalPreviewIssue issue = LocalPreviewIssue.Unreadable, BitmapSource thumbnail = null)
         {
             token.ThrowIfCancellationRequested();
+            if (PreviewNetwork.IsReading)
+                throw new LocalPreviewReadException(issue, "读取网络文件预览失败");
             if (issue == LocalPreviewIssue.None || issue == LocalPreviewIssue.Unreadable)
                 issue = PreviewIssueEvidence.Inspect(path, token);
             if (thumbnail == null && issue == LocalPreviewIssue.Unreadable && IsOfficePackage(Path.GetExtension(path)))
@@ -428,7 +441,7 @@ namespace TrackpadForceClick
             };
         }
 
-        internal static void ValidateOfficeZip(FileStream file, CancellationToken token)
+        internal static void ValidateOfficeZip(Stream file, CancellationToken token)
         {
             ZipDirectory central = InspectZipDirectory(file, token);
             if (central.Count > ZipEntryLimit || central.Bytes > ZipDirectoryLimit)
@@ -558,7 +571,7 @@ namespace TrackpadForceClick
         // ZipArchive materializes the central directory before exposing Entries.
         // Read the small end record first so hostile/huge directory sizes are not
         // opened in the preview process. ZIP64 stores that record out of line.
-        private static ZipDirectory InspectZipDirectory(FileStream file, CancellationToken token)
+        private static ZipDirectory InspectZipDirectory(Stream file, CancellationToken token)
         {
             int tailLength = (int)Math.Min(file.Length, 65535 + 22);
             long tailPosition = file.Length - tailLength;
@@ -582,7 +595,7 @@ namespace TrackpadForceClick
             throw new InvalidDataException("未找到 ZIP 目录。");
         }
 
-        private static ZipDirectory ReadZip64Directory(FileStream file, long end, CancellationToken token)
+        private static ZipDirectory ReadZip64Directory(Stream file, long end, CancellationToken token)
         {
             if (end < 20) throw new InvalidDataException("ZIP64 目录不完整。");
             var locator = new byte[20];
@@ -605,7 +618,7 @@ namespace TrackpadForceClick
             return new ZipDirectory(UInt64At(header, 32), size, offset);
         }
 
-        private static void ValidateZipDirectory(FileStream file, ZipDirectory directory, CancellationToken token)
+        private static void ValidateZipDirectory(Stream file, ZipDirectory directory, CancellationToken token)
         {
             // A malformed end record could understate the directory count. Verify
             // header boundaries before passing the file to the general ZIP reader.
@@ -644,7 +657,7 @@ namespace TrackpadForceClick
 
         private static FileStream OpenRead(string path)
         {
-            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return PreviewNetwork.OpenRead(path, FileShare.ReadWrite | FileShare.Delete);
         }
 
         private static int UInt16At(byte[] bytes, int offset) { return bytes[offset] | (bytes[offset + 1] << 8); }

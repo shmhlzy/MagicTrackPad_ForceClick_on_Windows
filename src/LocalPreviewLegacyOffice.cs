@@ -11,12 +11,14 @@ namespace TrackpadForceClick
     internal static class LocalPreviewLegacyOffice
     {
         private static readonly SemaphoreSlim SlidesRenderer = new SemaphoreSlim(1, 1);
+        private static readonly SemaphoreSlim NetworkSlidesRenderer = new SemaphoreSlim(1, 1);
 
         internal static bool Supports(string extension)
         {
             switch ((extension ?? string.Empty).ToLowerInvariant())
             {
-                case ".doc": case ".xls": case ".ppt": case ".pps": return true;
+                case ".doc": case ".dot": case ".xls": case ".xlt":
+                case ".ppt": case ".pot": case ".pps": return true;
                 default: return false;
             }
         }
@@ -24,14 +26,15 @@ namespace TrackpadForceClick
         internal static LocalPreviewContent Read(string path, PixelSize? limit, CancellationToken token)
         {
             string extension = Path.GetExtension(path).ToLowerInvariant();
-            if (extension == ".doc" && IsRtfFile(path))
+            if ((extension == ".doc" || extension == ".dot") && IsRtfFile(path))
                 return LocalPreviewRichDocument.ReadRtf(path, LocalPreviewRichDocument.ReadFile(path, token),
                     LocalPreviewKind.Office, limit, token);
-            if (extension == ".ppt" || extension == ".pps")
+            if (extension == ".ppt" || extension == ".pot" || extension == ".pps")
             {
                 try
                 {
-                    return PreviewSta.Render(SlidesRenderer, "TrackpadForceClick.LegacySlidePage", token, workerToken => {
+                    return PreviewSta.Render(PreviewNetwork.IsReading ? NetworkSlidesRenderer : SlidesRenderer,
+                        "TrackpadForceClick.LegacySlidePage", token, workerToken => {
                         using (var slides = new CompoundPreviewStorage(path))
                             return LegacyPowerPointPreview.Read(path, slides, limit, workerToken);
                     });
@@ -46,8 +49,8 @@ namespace TrackpadForceClick
             {
                 switch (extension)
                 {
-                    case ".doc": return LegacyWordPreview.Read(path, storage, limit, token);
-                    case ".xls": return LegacyExcelPreview.Read(path, storage, token);
+                    case ".doc": case ".dot": return LegacyWordPreview.Read(path, storage, limit, token);
+                    case ".xls": case ".xlt": return LegacyExcelPreview.Read(path, storage, token);
                     default: throw new InvalidDataException("旧版 Office 文件类型不受支持。");
                 }
             }
@@ -56,7 +59,7 @@ namespace TrackpadForceClick
         private static bool IsRtfFile(string path)
         {
             var data = new byte[5];
-            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            using (var file = PreviewNetwork.OpenRead(path, FileShare.ReadWrite | FileShare.Delete))
                 return file.Read(data, 0, data.Length) == data.Length && LocalPreviewRichDocument.IsRtf(data);
         }
 
@@ -79,9 +82,11 @@ namespace TrackpadForceClick
             int apartment = CoInitializeEx(IntPtr.Zero, 0);
             if (apartment < 0 && apartment != unchecked((int)0x80010106)) throw new IOException("无法初始化文档读取。");
             uninitialize = apartment >= 0;
-            if (StgOpenStorage(path, IntPtr.Zero, 0x20, IntPtr.Zero, 0, out storage) != 0 || storage == null)
+            int status = StgOpenStorage(path, IntPtr.Zero, 0x20, IntPtr.Zero, 0, out storage);
+            if (status != 0 || storage == null)
             {
                 Dispose();
+                if (status == unchecked((int)0x80030020)) throw new IOException("文档被占用。");
                 throw new InvalidDataException("无可读取的复合文档。");
             }
         }
@@ -115,6 +120,7 @@ namespace TrackpadForceClick
                     Marshal.WriteInt32(received, 0);
                     stream.Read(buffer, count, received);
                     if (Marshal.ReadInt32(received) != count) throw new EndOfStreamException();
+                    PreviewNetwork.Progress();
                     Buffer.BlockCopy(buffer, 0, result, offset, count);
                     offset += count;
                 }

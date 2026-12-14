@@ -101,7 +101,7 @@ namespace TrackpadForceClick
                     if (!string.Equals(Path.Combine(destination, ExecutableName), executable, StringComparison.OrdinalIgnoreCase))
                         return false;
 
-                    ValidateProtectedRuntime(userSid, destination, files.Count == 3, payloadId);
+                    ValidateProtectedRuntime(userSid, destination, files.Count == 3 + CadFiles.Length, payloadId);
 
                     // Only the calling account's interactive session and the registered action.
                     object running = ((dynamic)task).RunEx(null, UseSessionId | UserSidFlag, session, userSid);
@@ -119,7 +119,7 @@ namespace TrackpadForceClick
                 VerifyCurrentUser(userSid, true);
                 string payload;
                 if (!MatchesProtectedExecutable(executable, userSid, out payload)) return false;
-                ValidateProtectedRuntime(userSid, payload, RuntimeFiles(executable).Count == 3, Path.GetFileName(payload));
+                ValidateProtectedRuntime(userSid, payload, RuntimeFiles(executable).Count == 3 + CadFiles.Length, Path.GetFileName(payload));
                 return true;
             }
             catch (UnauthorizedAccessException) { return false; }
@@ -363,9 +363,25 @@ namespace TrackpadForceClick
             return programFiles;
         }
 
-        private static List<string> RuntimeFiles(string sourceExe)
+        private static readonly string[] CadFiles = {
+            "ACadSharp.dll",
+            "System.Buffers.dll",
+            "System.Memory.dll",
+            "System.Numerics.Vectors.dll",
+            "System.Runtime.CompilerServices.Unsafe.dll",
+        };
+        private static readonly string[] CadHashes = {
+            "C18883F545C98BAE51249CCA6B14F8F540474754C6A7F118095632BD80CCFAF9",
+            "2D78D770C9CB997199154AE8C018B9F1D1EFBC86729F7264DDE6DBAD2A12CAC3",
+            "D5E8E4866F9CFA66F7765660F84B210198893E55335487AFE5EBDA342C0E913D",
+            "20C2FA81B8C70D651099D762954F285FD4F942E63B2D7217C145DAB8D4B2F4C9",
+            "08CBD7278B66F1E68425A82D4B97181A4130D93E3DD91831407ABA7212CCDACF",
+        };
+
+        internal static List<string> RuntimeFiles(string sourceExe)
         {
             var files = new List<string> { Path.GetFullPath(sourceExe) };
+            foreach (string dll in CadFiles) files.Add(Path.Combine(Path.GetDirectoryName(files[0]), dll));
             string sourceZip = Path.Combine(Path.GetDirectoryName(files[0]), ZipDirectory);
             string zipExe = Path.Combine(sourceZip, "7z.exe");
             string zipDll = Path.Combine(sourceZip, "7z.dll");
@@ -389,7 +405,7 @@ namespace TrackpadForceClick
             string destination = Path.Combine(userRoot, payloadId);
             if (!Directory.Exists(destination))
                 PublishRuntime(userRoot, destination, files, payloadId);
-            ValidateRuntime(destination, files.Count == 3, payloadId);
+            ValidateRuntime(destination, files.Count == 3 + CadFiles.Length, payloadId);
             return Path.Combine(destination, ExecutableName);
         }
 
@@ -397,16 +413,18 @@ namespace TrackpadForceClick
         {
             string staging = Path.Combine(userRoot, "staging-" + Guid.NewGuid().ToString("N"));
             EnsureProtectedDirectory(staging);
-            bool hasZip = sources.Count == 3;
+            bool hasZip = sources.Count == 3 + CadFiles.Length;
             try
             {
                 CopyProtectedFile(sources[0], Path.Combine(staging, ExecutableName));
+                for (int i = 0; i < CadFiles.Length; i++)
+                    CopyProtectedFile(sources[i + 1], Path.Combine(staging, CadFiles[i]));
                 if (hasZip)
                 {
                     EnsureProtectedDirectory(Path.Combine(staging, "tools"));
                     EnsureProtectedDirectory(Path.Combine(staging, ZipDirectory));
-                    CopyProtectedFile(sources[1], Path.Combine(staging, ZipDirectory, "7z.exe"));
-                    CopyProtectedFile(sources[2], Path.Combine(staging, ZipDirectory, "7z.dll"));
+                    CopyProtectedFile(sources[CadFiles.Length + 1], Path.Combine(staging, ZipDirectory, "7z.exe"));
+                    CopyProtectedFile(sources[CadFiles.Length + 2], Path.Combine(staging, ZipDirectory, "7z.dll"));
                 }
                 ValidateRuntime(staging, hasZip, payloadId);
                 try { Directory.Move(staging, destination); }
@@ -419,6 +437,7 @@ namespace TrackpadForceClick
         {
             ValidateDirectory(directory);
             var files = new List<string> { Path.Combine(directory, ExecutableName) };
+            foreach (string dll in CadFiles) files.Add(Path.Combine(directory, dll));
             if (hasZip)
             {
                 ValidateDirectory(Path.Combine(directory, "tools"));
@@ -484,7 +503,7 @@ namespace TrackpadForceClick
             return true;
         }
 
-        private static string HashPayload(IList<string> files, bool verifyBundledSevenZip = false)
+        internal static string HashPayload(IList<string> files, bool verifyBundledSevenZip = false)
         {
             using (var sha = SHA256.Create())
             {
@@ -493,7 +512,9 @@ namespace TrackpadForceClick
                 {
                     string hash;
                     using (var stream = File.OpenRead(files[i])) hash = BitConverter.ToString(sha.ComputeHash(stream));
-                    if (verifyBundledSevenZip && i > 0 && hash.Replace("-", "") != (i == 1 ? ZipExeHash : ZipDllHash))
+                    if (i > 0 && i <= CadFiles.Length && hash.Replace("-", "") != CadHashes[i - 1])
+                        throw new IOException("CAD 组件与本版本不一致，请重新解压完整的便携包。");
+                    if (verifyBundledSevenZip && i > CadFiles.Length && hash.Replace("-", "") != (i == CadFiles.Length + 1 ? ZipExeHash : ZipDllHash))
                         throw new IOException("附带的 7-Zip 文件与本版本发布包不一致，请重新解压完整的便携包。");
                     hashes.Append(hash);
                 }
@@ -579,6 +600,7 @@ namespace TrackpadForceClick
                 }
                 string tools = Path.Combine(directory, "tools");
                 if (Directory.Exists(tools)) Directory.Delete(tools);
+                foreach (string dll in CadFiles) File.Delete(Path.Combine(directory, dll));
                 File.Delete(Path.Combine(directory, ExecutableName));
                 Directory.Delete(directory);
             }

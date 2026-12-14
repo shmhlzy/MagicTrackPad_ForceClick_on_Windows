@@ -26,7 +26,7 @@ namespace TrackpadForceClick
         [DllImport("kernel32.dll")]
         private static extern bool CloseHandle(IntPtr handle);
 
-        private static string ProcessImage(int pid)
+        internal static string ProcessImage(int pid)
         {
             IntPtr process = OpenProcess(0x1000, false, pid);
             if (process == IntPtr.Zero) return null;

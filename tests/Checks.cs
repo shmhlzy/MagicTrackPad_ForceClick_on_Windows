@@ -292,12 +292,18 @@ namespace TrackpadForceClick
         private static int Main(string[] args)
         {
             if (LocalPreviewPdf.RunWorkerIfRequested(args)) return Environment.ExitCode;
+            if (LocalPreviewDwg.RunWorkerIfRequested(args)) return Environment.ExitCode;
             if (PeekWindowMask.RunGuardIfRequested(args)) return 0;
             try
             {
                 if (args.Length == 4 && args[0] == "--common-picker-fixture")
                 {
                     CommonPickerSmoke.ShowFixture(args[1],args[2],args[3]);
+                    return 0;
+                }
+                if (args.Length == 3 && args[0] == "--search-preview-smoke")
+                {
+                    LocalPreviewChecks.SearchSmoke(args[1],args[2]);
                     return 0;
                 }
                 if (args.Length == 1 && args[0] == "--common-picker-smoke")
@@ -310,6 +316,41 @@ namespace TrackpadForceClick
                     CommonPickerSmoke.RunSearch();
                     return 0;
                 }
+                if (args.Length == 2 && args[0] == "--cad-preview-smoke")
+                {
+                    LocalPreviewChecks.RunCadSmoke(args[1]);
+                    return 0;
+                }
+                if (args.Length == 2 && args[0] == "--template-preview-smoke")
+                {
+                    LocalPreviewChecks.RunTemplateWindow(args[1]);
+                    return 0;
+                }
+                if (args.Length == 2 && args[0] == "--dwg-cancel-smoke")
+                {
+                    LocalPreviewChecks.RunDwgCancellationSmoke(args[1]);
+                    return 0;
+                }
+                if (args.Length == 2 && args[0] == "--write-network-preview-fixtures")
+                {
+                    LocalPreviewChecks.WriteNetworkFixtures(args[1]);
+                    return 0;
+                }
+                if ((args.Length == 3 || args.Length == 4) && args[0] == "--network-preview-smoke")
+                {
+                    LocalPreviewChecks.RunNetworkSmoke(args[1], args[2], args.Length == 4 ? args[3] : null);
+                    return 0;
+                }
+                if (args.Length == 1 && args[0] == "--network-preview-isolation")
+                {
+                    LocalPreviewChecks.RunNetworkIsolationSmoke();
+                    return 0;
+                }
+                if (args.Length == 2 && args[0] == "--network-slow-read")
+                {
+                    LocalPreviewChecks.ReadSlowNetworkFixture(args[1]);
+                    return 0;
+                }
                 if (args.Length == 1 && args[0] == "--common-picker-latency")
                 {
                     CommonPickerSmoke.RunLatency();
@@ -318,6 +359,11 @@ namespace TrackpadForceClick
                 if (args.Length == 1 && args[0] == "--common-picker-shortcuts")
                 {
                     CommonPickerSmoke.RunShortcuts();
+                    return 0;
+                }
+                if (args.Length == 3 && args[0] == "--common-picker-restored-smoke")
+                {
+                    CommonPickerSmoke.RunRestored(args[1], args[2]);
                     return 0;
                 }
                 if (args.Length > 0 && args[0] == "--layout")
@@ -369,6 +415,10 @@ namespace TrackpadForceClick
                 checks += SelectionWakeChecks.Run();
                 checks += ResidentWakeChecks.Run();
                 checks += SlowShellChecks.Run();
+                checks += LocalPreviewChecks.RunNetwork();
+                checks += LocalPreviewChecks.RunSearchLists();
+                checks += LocalPreviewChecks.RunCad();
+                checks += LocalPreviewChecks.RunCadViews();
                 checks += LifecycleChecks.Run();
                 checks += PeekImageChecks.Run();
                 checks += PreviewLimitChecks.Run();
@@ -380,6 +430,7 @@ namespace TrackpadForceClick
                 checks += PreviewDpiChecks.Run();
                 checks += LocalPreviewChecks.RunIssues();
                 checks += LocalPreviewChecks.RunVisio();
+                checks += LocalPreviewChecks.RunTemplates();
                 checks += LocalPreviewChecks.RunPowerPoint();
                 var origin = new ExplorerActivation(new IntPtr(11),false,new IntPtr(22),new Point(100,100));
                 Assert(origin.CanWait(24,new Point(101,100),new IntPtr(11),false,new IntPtr(22),false), "allow Explorer to activate on first press");

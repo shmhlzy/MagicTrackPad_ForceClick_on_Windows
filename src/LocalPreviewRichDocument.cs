@@ -18,6 +18,7 @@ namespace TrackpadForceClick
         private const int RtfOutputLimit = 512 * 1024, RtfBreakLimit = 512, RtfOutputGroupLimit = 4096;
         private static readonly Encoding ByteEncoding = Encoding.GetEncoding(28591);
         private static readonly SemaphoreSlim Renderer = new SemaphoreSlim(1, 1);
+        private static readonly SemaphoreSlim NetworkRenderer = new SemaphoreSlim(1, 1);
 
         internal static LocalPreviewContent Read(string path, PixelSize? limit, CancellationToken token)
         {
@@ -71,7 +72,7 @@ namespace TrackpadForceClick
 
         internal static byte[] ReadFile(string path, CancellationToken token, int limit = FileLimit)
         {
-            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            using (var file = PreviewNetwork.OpenRead(path, FileShare.ReadWrite | FileShare.Delete))
             {
                 if (file.Length > limit) throw new InvalidDataException("格式化预览超出读取上限。");
                 var data = new byte[(int)file.Length];
@@ -211,7 +212,8 @@ namespace TrackpadForceClick
         {
             try
             {
-                return PreviewSta.Render(Renderer, "TrackpadForceClick.FormattedDocumentPage", token, workerToken => {
+                return PreviewSta.Render(PreviewNetwork.IsReading ? NetworkRenderer : Renderer,
+                    "TrackpadForceClick.FormattedDocumentPage", token, workerToken => {
                     FlowDocument flow = create(workerToken);
                     flow.PageWidth = width;
                     flow.PageHeight = height;

@@ -8,6 +8,8 @@ using Microsoft.Win32;
 
 namespace TrackpadForceClick
 {
+    internal enum PickerCaptionSource { Navigation, FolderBreadcrumb, DesktopRoot }
+
     internal sealed class PickerCloudEntry
     {
         internal readonly string Name;
@@ -44,11 +46,13 @@ namespace TrackpadForceClick
             new Guid("33E28130-4E1E-4676-835A-98395C3BC3BB"), // Pictures
             new Guid("4BD8D571-6D19-48D3-BE97-422220080E43"), // Music
             new Guid("18989B1D-99B5-455B-841C-AB7C74E4DDFC"), // Videos
+            new Guid("5E6C858F-0E22-4760-9AFE-EA3317B67173"), // Profile
+            new Guid("ED4824AF-DCE4-45A8-81E2-FC7965083634"), // Public Documents
             new Guid("A52BBA46-E9E1-435F-B3D9-28DAA648C0F6")  // OneDrive
         };
         private static readonly string[] KnownParsingNames = {
             DesktopNamespace, "shell:Downloads", "shell:Personal", "shell:My Pictures",
-            "shell:My Music", "shell:My Video", "shell:OneDrive"
+            "shell:My Music", "shell:My Video", "shell:Profile", "shell:Common Documents", "shell:OneDrive"
         };
 
         // The caller only passes a parsing name read from the picker's own address controls.
@@ -90,7 +94,7 @@ namespace TrackpadForceClick
         // A caption is useful only when the picker independently corroborates
         // that this is a top-level navigation location. Compare with captions
         // obtained live from the Shell, including the user's redirected roots.
-        internal static string ResolveCaption(string caption)
+        internal static string ResolveCaption(string caption, PickerCaptionSource source = PickerCaptionSource.Navigation)
         {
             if (String.IsNullOrWhiteSpace(caption)) return null;
             string matched = null, desktopPath = null;
@@ -111,6 +115,11 @@ namespace TrackpadForceClick
                 finally { Release(item); }
             }
 
+            // With no matching navigation item, a display caption alone must
+            // never select an arbitrary pin. Require a matching Windows known folder.
+            if (source != PickerCaptionSource.Navigation && matched == null) return null;
+            if (source == PickerCaptionSource.DesktopRoot && matched != DesktopNamespace) return null;
+
             // Quick Access supplies the actual registered/pinned target, including
             // arbitrary directories. The Shell desktop contributes registered
             // provider roots (for example, separate OneDrive accounts).
@@ -130,7 +139,9 @@ namespace TrackpadForceClick
             }
             finally { Release(roots); }
             if (!CollectRegisteredCaptions(caption, desktopPath, elapsed, ref matched, ref matchedVirtual)) return null;
-            return matched;
+            // A restored Desktop directory excludes public Desktop items. Only
+            // the namespace root merges personal, public and virtual entries.
+            return source == PickerCaptionSource.FolderBreadcrumb && matched == DesktopNamespace ? desktopPath : matched;
         }
 
         // Windows may label cloud roots with a personalized account name. The

@@ -91,6 +91,11 @@ namespace TrackpadForceClick
         {
             int checks = 0;
             Verify(SelectionWakeRetry.Delay(SelectionIssue.None,1,0) == 0,"ready result has no delay",ref checks);
+            Verify(SelectionWakeRetry.Delay(SelectionIssue.PickerLocationUnresolved, 1, 40) > 0 &&
+                SelectionWakeRetry.Delay(SelectionIssue.PickerLocationUnresolved, 2, 80) > 0 &&
+                SelectionWakeRetry.Delay(SelectionIssue.PickerLocationUnresolved, 3, 120) == 0 &&
+                SelectionWakeRetry.Delay(SelectionIssue.PickerLocationUnresolved, 1, 300) == 0,
+                "only retry a missing picker caption briefly during startup", ref checks);
             foreach (var issue in new[] { SelectionIssue.ProviderPending, SelectionIssue.ViewPending,
                                          SelectionIssue.SelectionPending, SelectionIssue.ItemChanged, SelectionIssue.CoveredItemPending })
             {

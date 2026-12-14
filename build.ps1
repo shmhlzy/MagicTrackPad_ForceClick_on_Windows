@@ -27,17 +27,22 @@ $winmd = foreach ($sdk in ($sdkRoots | Select-Object -Unique)) {
 }
 $windowsMetadata = $winmd | Select-Object -First 1
 if (!$windowsMetadata) { throw 'Windows SDK UnionMetadata/Windows.winmd is required to compile the PDF preview.' }
-$argsBase += @('/r:System.Xaml.dll','/r:System.Runtime.dll','/r:System.Runtime.WindowsRuntime.dll',
+$argsBase += @('/r:System.Xaml.dll','/r:System.Runtime.dll','/r:System.Runtime.WindowsRuntime.dll','/r:System.Data.dll',
     ('/r:' + $windowsMetadata), ('/resource:' + (Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.txt') + ',PowerToys.LICENSE.txt'))
+$cadRuntime = @(& (Join-Path $PSScriptRoot 'restore-cad-runtime.ps1') -ObjectDirectory $objDir)
+$argsBase += @($cadRuntime | ForEach-Object { '/r:' + $_ })
 $exe = Join-Path $outDir 'TrackpadForceClick.exe'
 & $compiler @argsBase '/target:winexe' "/win32icon:$iconFile" ('/win32manifest:' + (Join-Path $PSScriptRoot 'src\app.manifest')) "/out:$exe" @appSources
 if ($LASTEXITCODE -ne 0) { throw 'Application build failed.' }
+Copy-Item -LiteralPath $cadRuntime -Destination $outDir -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'CAD-DEPENDENCIES.txt') -Destination $outDir -Force
 if ($Tests) {
     $checksExe = Join-Path $objDir 'TrackpadForceClick.Checks.exe'
     $checkSources = @((Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -Filter '*.cs').FullName)
     $allSources = @($sources.FullName)
     & $compiler @argsBase '/target:exe' '/main:TrackpadForceClick.Checks' ('/win32manifest:' + (Join-Path $PSScriptRoot 'src\app.manifest')) "/out:$checksExe" @allSources @checkSources
     if ($LASTEXITCODE -ne 0) { throw 'Checks build failed.' }
+    Copy-Item -LiteralPath $cadRuntime -Destination $objDir -Force
     & $checksExe
     if ($LASTEXITCODE -ne 0) { throw 'Checks failed.' }
 }

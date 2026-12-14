@@ -10,17 +10,20 @@ namespace TrackpadForceClick
         internal const int MaxWaitMs = 360;
         private readonly IntPtr root, foregroundAtDown, viewAtDown, coveringRetainedWindow;
         private readonly bool desktop, picker;
+        internal readonly SearchSource Search;
         private readonly Point point;
         internal bool IsDesktopSurface { get { return desktop; } }
         internal bool IsPickerSurface { get { return picker; } }
         internal int WaitLimitMs { get { return picker ? 600 : MaxWaitMs; } }
 
         internal ExplorerActivation(IntPtr root, bool desktop, IntPtr foreground, Point point,
-            IntPtr view = default(IntPtr), IntPtr coveringRetainedWindow = default(IntPtr), bool picker = false)
+            IntPtr view = default(IntPtr), IntPtr coveringRetainedWindow = default(IntPtr), bool picker = false,
+            SearchSource search = SearchSource.None)
         {
             this.root = root; this.desktop = desktop; foregroundAtDown = foreground; this.point = point; viewAtDown = view;
             this.coveringRetainedWindow = coveringRetainedWindow;
             this.picker = picker;
+            Search = search;
         }
 
         internal static ExplorerActivation CaptureDown(IntPtr retainedWindow = default(IntPtr))
@@ -34,9 +37,12 @@ namespace TrackpadForceClick
             {
                 var covered = Preview.CaptureBehindRetainedPreview(at, retainedWindow, foreground);
                 return covered == null ? null : new ExplorerActivation(covered.Foreground, covered.Desktop,
-                    foreground, at, covered.ShellView, retainedWindow, covered.CommonPicker);
+                    foreground, at, covered.ShellView, retainedWindow, covered.CommonPicker, covered.Search);
             }
             string type = Native.ClassName(root);
+            var search = IsDesktop(type) || type == "CabinetWClass" || type == "ExploreWClass" ? null :
+                SearchResultSelection.Surface(at, hit, root, foreground);
+            if (search != null) return new ExplorerActivation(root, false, foreground, at, hit, retainedWindow, search: search.Search);
             if (type == Preview.CommonDialogClass)
             {
                 var target = Preview.CommonPickerItemSurface(at, hit, root, foreground);
@@ -59,7 +65,7 @@ namespace TrackpadForceClick
 
         internal bool Accept(PreviewTarget candidate)
         {
-            return candidate != null && candidate.CommonPicker == picker && AtOrigin(candidate.Point) &&
+            return candidate != null && candidate.Search == Search && candidate.CommonPicker == picker && AtOrigin(candidate.Point) &&
                 MatchesRoot(candidate.Foreground,candidate.Desktop) &&
                 (viewAtDown == IntPtr.Zero || (candidate.ShellView != IntPtr.Zero ? candidate.ShellView == viewAtDown :
                  candidate.Hit == viewAtDown || Native.IsChild(viewAtDown,candidate.Hit)));
@@ -76,6 +82,11 @@ namespace TrackpadForceClick
                     var covered = Preview.CaptureBehindRetainedPreview(at, coveringRetainedWindow, foregroundAtDown);
                     if (Accept(covered)) return covered;
                 }
+            }
+            if (Search != SearchSource.None)
+            {
+                var candidate = SearchResultSelection.Capture(root, foregroundAtDown);
+                return Accept(candidate) ? candidate : null;
             }
             return CaptureTarget(Preview.Capture, Preview.CaptureDesktopAtPoint,
                 picker ? (Func<IntPtr,IntPtr,PreviewTarget>)Preview.CapturePickerAtPoint : Preview.CaptureExplorerAtPoint);

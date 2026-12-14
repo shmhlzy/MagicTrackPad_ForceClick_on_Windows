@@ -13,6 +13,21 @@ namespace TrackpadForceClick
 {
     internal static class LocalPreviewOffice
     {
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ZipArchive, Dictionary<string, ZipArchiveEntry>> Parts =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<ZipArchive, Dictionary<string, ZipArchiveEntry>>();
+
+        internal static ZipArchiveEntry Part(ZipArchive archive, string name)
+        {
+            var index = Parts.GetValue(archive, zip => {
+                var entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
+                foreach (var entry in zip.Entries)
+                    entries[entry.FullName] = entries.ContainsKey(entry.FullName) ? null : entry;
+                return entries;
+            });
+            ZipArchiveEntry found;
+            return name != null && index.TryGetValue(name, out found) ? found : null;
+        }
+
         private enum OfficeFormat { Unsupported, Word, Excel, PowerPoint }
         private const int TextLength = 18000;
         private const int TextLines = 200;
@@ -27,6 +42,15 @@ namespace TrackpadForceClick
 
         internal static bool Supports(string extension) { return OfficeType(extension) != OfficeFormat.Unsupported; }
         internal static bool IsPowerPoint(string extension) { return OfficeType(extension) == OfficeFormat.PowerPoint; }
+
+        internal static bool IsTemplate(string extension)
+        {
+            switch ((extension ?? string.Empty).ToLowerInvariant())
+            {
+                case ".dotx": case ".dotm": case ".xltx": case ".xltm": case ".potx": case ".potm": return true;
+                default: return false;
+            }
+        }
 
         private static OfficeFormat OfficeType(string extension)
         {
@@ -44,12 +68,31 @@ namespace TrackpadForceClick
         {
             token.ThrowIfCancellationRequested();
             OfficeFormat family = OfficeType(Path.GetExtension(path));
+            if (family == OfficeFormat.Excel) return ReadCore(path, token, limit, firstPage, family, null);
+            LocalPreviewContent textFallback = null;
+            try
+            {
+                return PreviewSta.Draw(token, ct => ReadCore(path, ct, limit, firstPage, family,
+                    text => Interlocked.Exchange(ref textFallback, text)), family == OfficeFormat.Word ? PreviewNetwork.ReadIdleMs : Timeout.Infinite);
+            }
+            catch (TimeoutException)
+            {
+                token.ThrowIfCancellationRequested();
+                var saved = Volatile.Read(ref textFallback);
+                if (saved == null) throw;
+                return saved;
+            }
+        }
+
+        private static LocalPreviewContent ReadCore(string path, CancellationToken token, System.Drawing.Size? limit,
+            Action<LocalPreviewContent> firstPage, OfficeFormat family, Action<LocalPreviewContent> saveText)
+        {
             if (family == OfficeFormat.PowerPoint)
                 return LocalPreviewPowerPoint.Read(path, limit ?? new System.Drawing.Size(1600, 1200), firstPage, token);
             var content = new LocalPreviewContent {
                 Kind = LocalPreviewKind.Office, Title = Path.GetFileName(path), OfferPeek = true
             };
-            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var file = PreviewNetwork.OpenRead(path, FileShare.ReadWrite | FileShare.Delete))
             {
                 LocalPreviewContent.ValidateOfficeZip(file, token);
                 using (var archive = new ZipArchive(file, ZipArchiveMode.Read))
@@ -62,6 +105,8 @@ namespace TrackpadForceClick
                             string document = main ?? "word/document.xml";
                             content.Text = ReadWordParagraphs(archive, document, token);
                             content.Summary = "Word · 正文节选";
+                            if (!string.IsNullOrWhiteSpace(content.Text)) saveText(new LocalPreviewContent {
+                                Kind = content.Kind, Text = content.Text, Title = content.Title, Summary = content.Summary, OfferPeek = true });
                             if (limit.HasValue || firstPage != null)
                                 content = LocalPreviewWord.Render(archive, document, content,
                                     limit ?? new System.Drawing.Size(1600, 1200), firstPage, token);
@@ -72,15 +117,42 @@ namespace TrackpadForceClick
                         default:
                             throw new InvalidDataException("无法识别 Office 文件类型。");
                     }
-                    if (string.IsNullOrWhiteSpace(content.Text) && content.Table == null && content.PageImage == null)
+                    bool template = IsTemplate(Path.GetExtension(path));
+                    if (string.IsNullOrWhiteSpace(content.Text) && content.Table == null &&
+                        (content.PageImage == null || (template && IsBlankPage(content.PageImage, token))))
                     {
                         content.PageImage = ReadThumbnail(archive, relationships, token);
-                        if (content.PageImage != null) content.Summary = family + " · 文档缩略图";
+                        if (content.PageImage != null)
+                        {
+                            content.Word = WordPreviewState.None;
+                            content.Summary = family + (template ? " · 模板内嵌预览" : " · 文档缩略图");
+                        }
+                        else if (template)
+                        {
+                            content.Summary = family + " · 空白模板";
+                            content.Text = "模板中没有可显示的示例内容";
+                        }
                     }
                 }
             }
             token.ThrowIfCancellationRequested();
             return content;
+        }
+
+        // A style-only template can render a white page even though its saved
+        // cover illustrates the available design. Preserve any drawn content.
+        internal static bool IsBlankPage(BitmapSource page, CancellationToken token)
+        {
+            if (page.Format != System.Windows.Media.PixelFormats.Pbgra32) return false;
+            var line = new byte[page.PixelWidth * 4];
+            for (int y = 0; y < page.PixelHeight; y++)
+            {
+                token.ThrowIfCancellationRequested();
+                page.CopyPixels(new System.Windows.Int32Rect(0, y, page.PixelWidth, 1), line, line.Length, 0);
+                for (int i = 0; i < line.Length; i += 4)
+                    if (line[i + 3] > 0 && (line[i] < line[i + 3] || line[i + 1] < line[i + 3] || line[i + 2] < line[i + 3])) return false;
+            }
+            return true;
         }
 
         private static void ReadWorkbook(LocalPreviewContent content, ZipArchive archive, string workbook, bool draw, CancellationToken token)
@@ -121,7 +193,7 @@ namespace TrackpadForceClick
 
         private static string ReadWordParagraphs(ZipArchive archive, string path, CancellationToken token)
         {
-            ZipArchiveEntry entry = path == null ? null : archive.GetEntry(path);
+            ZipArchiveEntry entry = path == null ? null : LocalPreviewOffice.Part(archive, path);
             if (entry == null) return null;
             var text = new StringBuilder();
             int lines = 0;
@@ -152,7 +224,7 @@ namespace TrackpadForceClick
             ExcelWorksheetLayout layout, out ExcelPreviewCell[][] result, CancellationToken token)
         {
             result = new ExcelPreviewCell[SheetRows][];
-            ZipArchiveEntry sheet = archive.GetEntry(path);
+            ZipArchiveEntry sheet = LocalPreviewOffice.Part(archive, path);
             if (sheet == null) return null;
             int columns = 0, rowCount = 0, nextRow = 0;
             var rows = result;
@@ -199,7 +271,7 @@ namespace TrackpadForceClick
                 rowCount = Math.Min(SheetRows, Math.Max(rowCount, merge.Bottom - layout.FirstRow + 1));
                 columns = Math.Min(SheetColumns, Math.Max(columns, merge.Right + 1));
             }
-            var strings = ReadSharedStrings(archive.GetEntry(stringsPath), shared, token);
+            var strings = ReadSharedStrings(LocalPreviewOffice.Part(archive, stringsPath), shared, token);
             var table = new string[rowCount][];
             for (int row = 0; row < table.Length; row++)
             {
@@ -242,6 +314,7 @@ namespace TrackpadForceClick
                 {
                     token.ThrowIfCancellationRequested();
                     if (cell.NodeType != XmlNodeType.Element) continue;
+                    if (cell.LocalName == "rPh") { using (cell.ReadSubtree()) { } continue; }
                     if (cell.LocalName == "v" || (type == "inlineStr" && cell.LocalName == "t"))
                         AppendValue(cell, value, CellLength);
                     else if (cell.LocalName == "f") AppendValue(cell, formula, CellLength - 1);
@@ -277,6 +350,7 @@ namespace TrackpadForceClick
                                 while (text.Length < CellLength && item.Read())
                                 {
                                     token.ThrowIfCancellationRequested();
+                                    if (item.NodeType == XmlNodeType.Element && item.LocalName == "rPh") { using (item.ReadSubtree()) { } continue; }
                                     if (item.NodeType == XmlNodeType.Element && item.LocalName == "t")
                                         AppendValue(item, text, CellLength);
                                 }
@@ -327,7 +401,7 @@ namespace TrackpadForceClick
         private static XmlDocument ReadMetadata(ZipArchive archive, string part, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
-            ZipArchiveEntry entry = archive.GetEntry(part);
+            ZipArchiveEntry entry = LocalPreviewOffice.Part(archive, part);
             if (entry == null) return null;
             return new PreviewXmlBudget(MetadataLimit).Read(entry, MetadataLimit, token);
         }
@@ -399,7 +473,7 @@ namespace TrackpadForceClick
         {
             try
             {
-                using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var file = PreviewNetwork.OpenRead(path, FileShare.ReadWrite | FileShare.Delete))
                 {
                     LocalPreviewContent.ValidateOfficeZip(file, token);
                     using (var archive = new ZipArchive(file, ZipArchiveMode.Read))
@@ -422,9 +496,9 @@ namespace TrackpadForceClick
         internal static BitmapSource ReadThumbnail(ZipArchive archive, XmlDocument links, CancellationToken token)
         {
             string related = FindTarget(links, string.Empty, null, "thumbnail");
-            ZipArchiveEntry entry = related == null ? null : archive.GetEntry(related);
-            entry = entry ?? archive.GetEntry("docProps/thumbnail.jpeg") ?? archive.GetEntry("docProps/thumbnail.jpg") ??
-                archive.GetEntry("docProps/thumbnail.png");
+            ZipArchiveEntry entry = related == null ? null : LocalPreviewOffice.Part(archive, related);
+            entry = entry ?? LocalPreviewOffice.Part(archive, "docProps/thumbnail.jpeg") ?? LocalPreviewOffice.Part(archive, "docProps/thumbnail.jpg") ??
+                LocalPreviewOffice.Part(archive, "docProps/thumbnail.png");
             if (entry == null || entry.Length <= 0 || entry.Length > ThumbnailLimit) return null;
             string ext = Path.GetExtension(entry.Name).ToLowerInvariant();
             if (ext != ".jpeg" && ext != ".jpg" && ext != ".png" && ext != ".bmp") return null;

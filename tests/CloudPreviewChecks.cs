@@ -34,6 +34,11 @@ namespace TrackpadForceClick
 
             const FileAttributes recall = (FileAttributes)0x00400000;
             const uint cloudTag = 0x9000401a, symbolicLink = 0xa000000c;
+            Check(PreviewFileAvailability.ClassifyEntry((FileAttributes)0x40000, 0, 0) == CloudAvailability.CloudOnly &&
+                PreviewFileAvailability.ClassifyEntry(FileAttributes.ReparsePoint, symbolicLink, 0) == CloudAvailability.Unknown,
+                "directory entry recall and symbolic links block body reads");
+            Check(PreviewFileAvailability.SettingsMissing(2) && PreviewFileAvailability.SettingsMissing(18) &&
+                !PreviewFileAvailability.SettingsMissing(5), "only missing folder settings are safe to ignore");
             Check(PreviewFileAvailability.Classify(FileAttributes.ReparsePoint, cloudTag, 0x09) == CloudAvailability.Available,
                 "a fully cached cloud placeholder is readable");
             Check(PreviewFileAvailability.Classify(FileAttributes.ReparsePoint | recall, cloudTag, 0x39) == CloudAvailability.Incomplete &&
@@ -59,7 +64,7 @@ namespace TrackpadForceClick
                 "a missing configuration file is different from an unavailable one");
             Check(!PreviewFileAvailability.CanInspectFolderSettings(Path.GetDirectoryName(executable), out exists) && exists,
                 "a directory replacing folder configuration cannot be opened as an INI file");
-            return 12;
+            return 14;
         }
 
         internal static void CloudSmoke(string root)

@@ -35,7 +35,7 @@ namespace TrackpadForceClick
             };
             LocalPreviewKind[] kinds = {
                 LocalPreviewKind.Details, LocalPreviewKind.ShellItem, LocalPreviewKind.Text, LocalPreviewKind.Archive,
-                LocalPreviewKind.Pdf, LocalPreviewKind.Office
+                LocalPreviewKind.Pdf, LocalPreviewKind.Office, LocalPreviewKind.Cad
             };
             int cases = 0;
             foreach (Rectangle area in workAreas)
@@ -72,6 +72,43 @@ namespace TrackpadForceClick
                         cases++;
                     }
                 }
+            }
+            return cases + CheckCadLayout();
+        }
+
+        private static int CheckCadLayout()
+        {
+            var areas = new[] { new PixelSize(1280, 680), new PixelSize(1920, 1040), new PixelSize(2560, 1400), new PixelSize(1280, 680) };
+            double[] dips = { 1, 1, 0.4, 0.4 };
+            var frames = new[] { MakeBitmap(1800, 1200), MakeBitmap(1200, 1800) };
+            int cases = 0;
+            for (int i = 0; i < areas.Length; i++)
+            foreach (BitmapSource frame in frames)
+            {
+                PixelSize size = PreviewWindowLayout.ContentSize(LocalPreviewKind.Cad, areas[i], dips[i], dips[i]);
+                var arranged = new System.Windows.Size(size.Width * dips[i], size.Height * dips[i]);
+                var view = new LocalPreviewView("来自文件名的超长 CAD 图纸预览标题.dwg", null);
+                var content = LocalPreviewCad.Page("高分辨率 CAD 图纸.dwg", frame, "部分图元未显示");
+                content.CadFooter = "8 页 · 1189 × 841 mm";
+                view.Display(content);
+                view.Root.Measure(arranged);
+                view.Root.Arrange(new Rect(arranged));
+                view.Root.UpdateLayout();
+                var image = FindNamed<Image>(view.Root, "PreviewPageImage");
+                var footer = FindNamed<TextBlock>(view.Root, "PreviewFooter");
+                Check(image != null && image.ActualWidth > 0 && image.ActualHeight > 0 &&
+                    Math.Abs(image.ActualWidth / image.ActualHeight - (double)frame.PixelWidth / frame.PixelHeight) < 0.03,
+                    "CAD preview fits a large raster with its original proportions at each simulated DPI");
+                Check(footer != null && footer.Visibility == Visibility.Visible && footer.ActualHeight > 0 &&
+                    footer.Text.Contains("8 页 · 1189 × 841 mm"),
+                    "CAD page count and size remain visible at each simulated DPI");
+                Rect available = new Rect(arranged);
+                Rect picture = image.TransformToAncestor(view.Root).TransformBounds(new Rect(image.RenderSize));
+                Rect metadata = footer.TransformToAncestor(view.Root).TransformBounds(new Rect(footer.RenderSize));
+                available.Inflate(1, 1);
+                Check(available.Contains(picture) && available.Contains(metadata) && picture.Bottom <= metadata.Top + 1,
+                    "large CAD raster and footer remain within their arranged viewport");
+                cases++;
             }
             return cases;
         }
@@ -144,6 +181,22 @@ namespace TrackpadForceClick
                     Check(Native.GetForegroundWindow() == foreground, "showing a detail preview does not activate it");
                 }
                 finally { details.Dismiss(); }
+
+                var cad = PeekImageWindow.ShowContent(start, area, "CAD 图纸", LocalPreviewKind.Cad, null, null);
+                try
+                {
+                    var content = LocalPreviewCad.Page("CAD 图纸", MakeBitmap(1800, 1200), null);
+                    content.CadFooter = "2 页 · 1189 × 841 mm";
+                    cad.SetContent(content);
+                    Check(CheckWindow(cad, screen, start) == dpi, "CAD uses the physical work area of the active display");
+                    var picture = FindNamed<Image>(cad.Handle, "PreviewPageImage");
+                    var footer = FindNamed<TextBlock>(cad.Handle, "PreviewFooter");
+                    Check(picture != null && footer != null && footer.IsVisible &&
+                        Inside(cad.DestinationBounds, ToScreen(picture)) && Inside(cad.DestinationBounds, ToScreen(footer)),
+                        "CAD image and layout metadata fit the connected display");
+                    Check(Native.GetForegroundWindow() == foreground, "showing a CAD preview does not activate it");
+                }
+                finally { cad.Dismiss(); }
 
                 CheckCompactDetails(screen, dpi, artwork);
                 Console.WriteLine("Connected display preview passed: {0}, bounds {1}, work area {2}, DPI {3} ({4}%).",

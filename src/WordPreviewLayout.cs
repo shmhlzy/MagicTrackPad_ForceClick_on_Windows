@@ -508,7 +508,7 @@ namespace TrackpadForceClick
             if (id.Length == 0 || pictures.Count >= 16) return null;
             string target = LocalPreviewOffice.FindTarget(relationships, main, id, "image");
             if (target == null) return null;
-            var entry = archive.GetEntry(target);
+            var entry = LocalPreviewOffice.Part(archive, target);
             if (entry == null) return null;
             string extension = Path.GetExtension(target).ToLowerInvariant();
             if (extension != ".png" && extension != ".jpg" && extension != ".jpeg" && extension != ".gif" &&

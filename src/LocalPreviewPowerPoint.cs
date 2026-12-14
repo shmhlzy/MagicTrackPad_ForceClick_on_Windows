@@ -18,7 +18,7 @@ namespace TrackpadForceClick
         internal static LocalPreviewContent Read(string path, PixelSize limit, Action<LocalPreviewContent> firstPage,
             CancellationToken token)
         {
-            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var file = PreviewNetwork.OpenRead(path, FileShare.ReadWrite | FileShare.Delete))
             {
                 LocalPreviewContent.ValidateOfficeZip(file, token);
                 using (var archive = new ZipArchive(file, ZipArchiveMode.Read))
@@ -28,11 +28,21 @@ namespace TrackpadForceClick
                     XmlElement presentation = package.Read(main);
                     string slide = FindFirstSlide(package, main, presentation);
                     XmlElement view = package.Read(slide);
-                    if (view == null) throw new InvalidDataException("无法读取首张幻灯片。");
                     string title = Path.GetFileName(path);
+                    bool template = LocalPreviewOffice.IsTemplate(Path.GetExtension(path));
+                    bool layoutOnly = view == null && template && presentation != null;
+                    BitmapSource thumb = LocalPreviewOffice.ReadThumbnail(archive, package.RelationshipDocument(string.Empty), token);
+                    if (layoutOnly)
+                    {
+                        string master = package.Target(main, "slideMaster");
+                        slide = package.Target(master, "slideLayout") ?? master;
+                        view = package.Read(slide, optional: true);
+                        if (view == null && thumb != null)
+                            return MakeContent(title, string.Empty, string.Empty, thumb, PowerPointPreviewState.Fallback, "PowerPoint · 模板缩略图");
+                    }
+                    if (view == null) throw new InvalidDataException("无法读取首张幻灯片。");
                     string text = ReadText(view, token);
                     string notes = ReadNotes(package, slide);
-                    BitmapSource thumb = LocalPreviewOffice.ReadThumbnail(archive, package.RelationshipDocument(string.Empty), token);
                     if (firstPage != null && (thumb != null || notes.Length != 0 || text.Length != 0))
                         firstPage(MakeContent(title, text, notes, thumb, PowerPointPreviewState.Loading, "正在渲染首页…"));
 
@@ -42,10 +52,12 @@ namespace TrackpadForceClick
                     bool partial;
                     BitmapSource rendered = PowerPointDrawing.Render(package, slide, view, width, height, limit, out partial);
                     token.ThrowIfCancellationRequested();
+                    if (template && thumb != null && (rendered == null || LocalPreviewOffice.IsBlankPage(rendered, token)))
+                        return MakeContent(title, text, notes, thumb, PowerPointPreviewState.Fallback, "PowerPoint · 模板内嵌预览");
                     if (rendered != null)
                         return MakeContent(title, text, notes, rendered,
                             partial ? PowerPointPreviewState.Partial : PowerPointPreviewState.Rendered,
-                            partial ? "PowerPoint · 部分首页元素或格式未显示" : null);
+                            partial ? "PowerPoint · 部分首页元素或格式未显示" : layoutOnly ? "PowerPoint · 模板版式" : null);
                     return MakeContent(title, text, notes, thumb, PowerPointPreviewState.Fallback,
                         thumb != null ? "PowerPoint · 首页缩略图" : "PowerPoint · 首页文字");
                 }
@@ -137,7 +149,7 @@ namespace TrackpadForceClick
 
         internal ZipArchiveEntry Entry(string part)
         {
-            return part == null ? null : archive.GetEntry(part);
+            return part == null ? null : LocalPreviewOffice.Part(archive, part);
         }
 
         internal XmlElement Read(string part, bool optional = false)

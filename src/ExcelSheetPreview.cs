@@ -102,6 +102,7 @@ namespace TrackpadForceClick
     {
         private const double RowHeader = 38, ColumnHeader = 23;
         private static readonly SemaphoreSlim Renderer = new SemaphoreSlim(1, 1);
+        private static readonly SemaphoreSlim NetworkRenderer = new SemaphoreSlim(1, 1);
         private readonly double[] rowEdges, columnEdges;
         private readonly ExcelPreviewRange[,] merges;
         internal readonly DrawingImage Drawing;
@@ -122,7 +123,7 @@ namespace TrackpadForceClick
         {
             try
             {
-                return PreviewSta.Render(Renderer, "TrackpadForceClick.ExcelSheet", token,
+                return PreviewSta.Render(PreviewNetwork.IsReading ? NetworkRenderer : Renderer, "TrackpadForceClick.ExcelSheet", token,
                     workerToken => DrawSheet(rows, values, layout, styles, workerToken));
             }
             catch (TimeoutException) { return null; }

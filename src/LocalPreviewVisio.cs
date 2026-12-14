@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -24,29 +25,66 @@ namespace TrackpadForceClick
         private const int MasterLimit = 48;
         private const int LabelLimit = 16000;
 
+        internal static bool SupportsLegacy(string extension)
+        {
+            return string.Equals(extension, ".vst", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(extension, ".vsd", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(extension, ".vss", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool SupportsPackage(string extension)
+        {
+            switch ((extension ?? string.Empty).ToLowerInvariant())
+            {
+                case ".vsdx": case ".vsdm": case ".vstx": case ".vstm":
+                case ".vssx": case ".vssm": return true;
+                default: return false;
+            }
+        }
+
         internal static LocalPreviewContent Read(string path, int pageIndex, Size maxPixels, CancellationToken token)
         {
+            return PreviewSta.Draw(token, ct => Draw(path, pageIndex, maxPixels, ct));
+        }
+
+        private static LocalPreviewContent Draw(string path, int pageIndex, Size maxPixels, CancellationToken token)
+        {
             token.ThrowIfCancellationRequested();
-            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            string extension = Path.GetExtension(path).ToLowerInvariant();
+            if (SupportsLegacy(extension)) return VisioTemplatePreview.ReadLegacy(path, maxPixels, token);
+            bool stencil = extension == ".vssx" || extension == ".vssm";
+            bool template = extension == ".vstx" || extension == ".vstm";
+            using (var file = PreviewNetwork.OpenRead(path, FileShare.ReadWrite | FileShare.Delete))
             {
                 LocalPreviewContent.ValidateOfficeZip(file, token);
                 using (var archive = new ZipArchive(file, ZipArchiveMode.Read))
                 {
                     var package = new DrawingPackage(archive, token);
                     string documentPart = package.Target(string.Empty, null, VisioRelationshipsNamespace + "document");
-                    if (documentPart == null || archive.GetEntry(documentPart) == null)
+                    if (documentPart == null || LocalPreviewOffice.Part(archive, documentPart) == null)
                         throw new InvalidDataException("找不到 Visio 绘图文档。");
                     string pagesPart = package.Target(documentPart, null, VisioRelationshipsNamespace + "pages");
                     List<Page> pages = package.ReadPages(pagesPart);
+                    package.SetMasterIndex(package.Target(documentPart, null, VisioRelationshipsNamespace + "masters"));
+                    if (stencil || (template && pages.Count == 0))
+                        return package.TemplatePreview(path, pageIndex, maxPixels, stencil);
                     if (pages.Count == 0) throw new InvalidDataException("找不到 Visio 绘图页。");
 
+                    if (template) pages = pages.OrderBy(item => item.Background).ToList();
+                    int requested = pageIndex;
                     pageIndex = Math.Max(0, Math.Min(pageIndex, pages.Count - 1));
                     Page page = pages[pageIndex];
                     XmlElement drawing = package.ReadPart(page.Part, PageLimit, "PageContents");
                     if (drawing == null) throw new InvalidDataException("无法读取 Visio 绘图页。");
                     bool blank = Child(Child(drawing, "Shapes"), "Shape") == null && !page.HasBackground;
 
-                    package.SetMasterIndex(package.Target(documentPart, null, VisioRelationshipsNamespace + "masters"));
+                    if (template && pageIndex == 0 && Child(Child(drawing, "Shapes"), "Shape") == null)
+                    {
+                        if (pages.Count == 1) return package.TemplatePreview(path, requested, maxPixels, false);
+                        var cover = package.ReadThumbnail();
+                        if (cover != null)
+                            return VisioTemplatePreview.Cover(path, cover, page.Title, pages.Count);
+                    }
                     bool partial;
                     BitmapSource image = LocalPreviewVisioDrawing.Render(drawing, page.Width, page.Height, package.ResolveMaster,
                         package.ReadPicture, maxPixels, token, out partial);
@@ -81,7 +119,7 @@ namespace TrackpadForceClick
         {
             internal string Part, Title;
             internal double Width, Height;
-            internal bool HasBackground;
+            internal bool HasBackground, Background;
         }
 
         private sealed class PartRelationship
@@ -102,6 +140,7 @@ namespace TrackpadForceClick
             private readonly Dictionary<string, Dictionary<string, PartRelationship>> relationships =
                 new Dictionary<string, Dictionary<string, PartRelationship>>(StringComparer.Ordinal);
             private readonly Dictionary<string, string> masterParts = new Dictionary<string, string>(StringComparer.Ordinal);
+            private readonly List<Page> masterPages = new List<Page>();
             private readonly Dictionary<string, MasterPart> masters = new Dictionary<string, MasterPart>(StringComparer.Ordinal);
             private readonly Dictionary<XmlDocument, string> sourcePart = new Dictionary<XmlDocument, string>();
             private readonly Dictionary<string, BitmapSource> pictures = new Dictionary<string, BitmapSource>(StringComparer.Ordinal);
@@ -126,7 +165,7 @@ namespace TrackpadForceClick
                     string id = RelId(page);
                     if (string.IsNullOrEmpty(id)) continue;
                     string target = Target(part, id, VisioRelationshipsNamespace + "page");
-                    if (target == null || archive.GetEntry(target) == null) continue;
+                    if (target == null || LocalPreviewOffice.Part(archive, target) == null) continue;
                     string title = page.GetAttribute("Name").Trim();
                     if (title.Length == 0) title = page.GetAttribute("NameU").Trim();
                     if (title.Length > 200) title = title.Substring(0, 200);
@@ -136,7 +175,8 @@ namespace TrackpadForceClick
                         Title = title.Length > 0 ? title : null,
                         Width = Dimension(sheet, "PageWidth", 8.5),
                         Height = Dimension(sheet, "PageHeight", 11),
-                        HasBackground = page.HasAttribute("BackPage")
+                        HasBackground = page.HasAttribute("BackPage"),
+                        Background = page.GetAttribute("Background") == "1"
                     });
                 }
                 return output;
@@ -153,12 +193,65 @@ namespace TrackpadForceClick
                         string id = item.GetAttribute("ID"), rel = RelId(item);
                         if (id.Length == 0 || string.IsNullOrEmpty(rel)) continue;
                         string target = Target(part, rel, VisioRelationshipsNamespace + "master");
-                        if (target != null && !masterParts.ContainsKey(id)) masterParts.Add(id, target);
+                        if (target == null || masterParts.ContainsKey(id)) continue;
+                        masterParts.Add(id, target);
+                        if (item.GetAttribute("Hidden") == "1" || LocalPreviewOffice.Part(archive, target) == null) continue;
+                        var sheet = Child(item, "PageSheet");
+                        string label = item.GetAttribute("Name");
+                        if (label.Length == 0) label = item.GetAttribute("NameU");
+                        masterPages.Add(new Page {
+                            Part = target, Title = label.Length > 100 ? label.Substring(0, 100) : label,
+                            Width = Dimension(sheet, "PageWidth", 4), Height = Dimension(sheet, "PageHeight", 4)
+                        });
                     }
                 }
                 catch (InvalidDataException) { }
                 catch (IOException) { }
                 catch (XmlException) { }
+            }
+
+            internal LocalPreviewContent TemplatePreview(string path, int requested, Size pixels, bool stencil)
+            {
+                string name = null, description = null;
+                try
+                {
+                    XmlElement core = ReadXml("docProps/core.xml", IndexLimit);
+                    if (core != null)
+                    {
+                        XmlElement title = core.GetElementsByTagName("title", "*").Item(0) as XmlElement;
+                        XmlElement details = core.GetElementsByTagName("description", "*").Item(0) as XmlElement;
+                        if (title != null) name = title.InnerText.Trim();
+                        if (details != null) description = details.InnerText.Trim();
+                    }
+                }
+                catch (InvalidDataException) { }
+                catch (XmlException) { }
+                if (string.IsNullOrEmpty(name)) name = Path.GetFileNameWithoutExtension(path);
+                if (name.Length > 160) name = name.Substring(0, 160);
+                if (!stencil || masterPages.Count == 0)
+                {
+                    var cover = ReadThumbnail();
+                    if (cover != null) return VisioTemplatePreview.Cover(path, cover, name, 1);
+                }
+                if (masterPages.Count == 0)
+                {
+                    if (description != null && description.Length > 1600) description = description.Substring(0, 1600);
+                    return new LocalPreviewContent {
+                        Kind = LocalPreviewKind.Visio, Title = Path.GetFileName(path), PageCount = 1, PageTitle = name,
+                        Text = string.IsNullOrWhiteSpace(description) ? name : name + Environment.NewLine + description,
+                        Summary = "Visio · 空白模板"
+                    };
+                }
+
+                return VisioTemplatePreview.Gallery(path, requested, pixels, masterPages.Count,
+                    index => masterPages[index].Title, delegate(int index, Size limit) {
+                        var page = masterPages[index];
+                        XmlElement contents = ReadPart(page.Part, PageLimit, "MasterContents");
+                        if (contents == null) return null;
+                        bool partial;
+                        return LocalPreviewVisioDrawing.Render(contents, page.Width, page.Height, ResolveMaster,
+                            ReadPicture, limit, token, out partial);
+                    }, token);
             }
 
             internal XmlElement ResolveMaster(XmlElement shape)
@@ -253,6 +346,23 @@ namespace TrackpadForceClick
             internal BitmapSource ReadThumbnail()
             {
                 string part = Target(string.Empty, null, "http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail");
+                if (part != null && Path.GetExtension(part).Equals(".emf", StringComparison.OrdinalIgnoreCase))
+                {
+                    var entry = LocalPreviewOffice.Part(archive, part);
+                    if (entry != null && entry.Length > 0 && entry.Length <= ImageLimit)
+                    {
+                        try
+                        {
+                            using (var data = imageParts.ReadBytes(entry, ImageLimit, token))
+                            {
+                                var result = VisioTemplatePreview.ReadEmf(data.ToArray(), new Size(1280, 1280));
+                                if (result != null) return result;
+                            }
+                        }
+                        catch (IOException) { }
+                        catch (InvalidDataException) { }
+                    }
+                }
                 return ReadBitmap(part) ?? ReadBitmap("docProps/thumbnail.png") ?? ReadBitmap("docProps/thumbnail.jpeg");
             }
 
@@ -261,7 +371,7 @@ namespace TrackpadForceClick
                 if (part == null) return null;
                 BitmapSource result;
                 if (pictures.TryGetValue(part, out result)) return result;
-                ZipArchiveEntry entry = archive.GetEntry(part);
+                ZipArchiveEntry entry = LocalPreviewOffice.Part(archive, part);
                 if (entry == null || entry.Length < 1 || entry.Length > ImageLimit || pictures.Count >= 32) return null;
                 switch (Path.GetExtension(part).ToLowerInvariant())
                 {
@@ -316,7 +426,7 @@ namespace TrackpadForceClick
             private XmlElement ReadXml(string part, int limit)
             {
                 if (string.IsNullOrEmpty(part)) return null;
-                ZipArchiveEntry entry = archive.GetEntry(part);
+                ZipArchiveEntry entry = LocalPreviewOffice.Part(archive, part);
                 if (entry == null) return null;
                 XmlDocument document = xmlBudget.Read(entry, limit, token, "Text");
                 sourcePart[document] = part;

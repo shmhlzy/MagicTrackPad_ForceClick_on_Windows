@@ -28,19 +28,28 @@ namespace TrackpadForceClick
         {
             internal JpegLocation Preview;
             internal Size RawSize;
+            internal int Orientation;
         }
 
-        internal static MemoryStream OpenJpeg(string path)
+        internal static MemoryStream OpenJpeg(string path, out int orientation)
         {
-            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            orientation = 1;
+            using (var stream = PreviewNetwork.OpenRead(path, FileShare.ReadWrite | FileShare.Delete))
             {
                 string extension = Path.GetExtension(path).ToLowerInvariant();
                 JpegLocation location;
                 switch (extension)
                 {
                     case ".raf": location = FindRafPreview(stream); break;
-                    case ".cr3": location = FindCr3Preview(stream); break;
-                    default: location = ReadTiffInfo(stream, true).Preview; break;
+                    case ".cr3":
+                        location = FindCr3Preview(stream);
+                        if (location.Length != 0) orientation = Cr3Orientation(stream, 0, stream.Length, 0);
+                        break;
+                    default:
+                        var info = ReadTiffInfo(stream, true);
+                        location = info.Preview;
+                        orientation = info.Orientation;
+                        break;
                 }
                 if (location.Length == 0) return null;
                 byte[] jpeg = ReadAt(stream, location.Offset, (int)location.Length);
@@ -104,6 +113,47 @@ namespace TrackpadForceClick
                 position += size;
             }
             return default(JpegLocation);
+        }
+
+        private static readonly byte[] CanonMetadataUuid = {
+            0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a, 0x48
+        };
+
+        // Only moov / Canon UUID / CMT1 contains the main TIFF metadata.
+        private static int Cr3Orientation(Stream stream, long pos, long end, int depth)
+        {
+            for (int i = 0; i < 128 && pos <= end - 8; i++)
+            {
+                var box = ReadAt(stream, pos, 8);
+                if (box == null) break;
+                long size = UInt32At(box, 0, false);
+                uint kind = UInt32At(box, 4, false);
+                long data = pos + 8;
+                if (size == 1 && data <= end - 8)
+                {
+                    var ext = ReadAt(stream, data, 8);
+                    if (ext == null) break;
+                    size = ((long)UInt32At(ext, 0, false) << 32) | UInt32At(ext, 4, false);
+                    data += 8;
+                }
+                else if (size == 0) size = end - pos;
+                if (size < data - pos || size > end - pos) break;
+                long next = pos + size;
+                if (depth == 0 && kind == 0x6d6f6f76) return Cr3Orientation(stream, data, next, 1);
+                if (depth == 1 && kind == 0x75756964 && next - data >= 16)
+                {
+                    var id = ReadAt(stream, data, 16);
+                    if (id != null && Matches(id, CanonMetadataUuid)) return Cr3Orientation(stream, data + 16, next, 2);
+                }
+                if (depth == 2 && kind == 0x434d5431 && next - data <= 1024 * 1024)
+                {
+                    var bytes = ReadAt(stream, data, (int)(next - data));
+                    if (bytes == null) break;
+                    using (var tiff = new MemoryStream(bytes, false)) return ReadTiffInfo(tiff, true).Orientation;
+                }
+                pos = next;
+            }
+            return 1;
         }
 
         private static TiffInfo ReadTiffInfo(Stream stream, bool findPreview)
@@ -170,6 +220,7 @@ namespace TrackpadForceClick
                         case 514: jpegSize = value; break;
                     }
                 }
+                if (visited.Count == 1 && orientation >= 1 && orientation <= 8) firstOrientation = orientation;
                 pending.Enqueue(UInt32At(directory, entries * 12, little));
                 if (findPreview)
                 {
@@ -181,7 +232,6 @@ namespace TrackpadForceClick
                 }
                 else
                 {
-                    if (visited.Count == 1 && orientation >= 1 && orientation <= 8) firstOrientation = orientation;
                     // Ignore preview IFDs even when they contain dimensions.
                     bool realRaw = photometric == 32803 || photometric == 34892 || (cfaPattern && samples == 1);
                     if ((subfile & 1) == 0 && realRaw && width > 0 && height > 0 && width <= int.MaxValue && height <= int.MaxValue)
@@ -195,6 +245,7 @@ namespace TrackpadForceClick
                     }
                 }
             }
+            info.Orientation = (int)firstOrientation;
             return info;
         }
 

@@ -306,6 +306,8 @@ namespace TrackpadForceClick
             [PreserveSig] int IsWindowOnCurrentVirtualDesktop(IntPtr hwnd,[MarshalAs(UnmanagedType.Bool)] out bool onDesktop);
         }
 
+        internal Action OnFinished;
+
         internal void WatchPresentation(Action<string> notify, Action<PeekAppearance> appearance)
         { notShown = notify; observeAppearance = appearance; }
 
@@ -523,6 +525,9 @@ namespace TrackpadForceClick
             if (hook != IntPtr.Zero) Native.UnhookWinEvent(hook);
             if (nameHook != IntPtr.Zero) Native.UnhookWinEvent(nameHook);
             process.Dispose();
+            var callback = OnFinished;
+            OnFinished = null;
+            if (callback != null) callback();
         }
 
         private static SafeWaitHandle FindResident(string exe, out int pid)

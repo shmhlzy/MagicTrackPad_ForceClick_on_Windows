@@ -11,7 +11,7 @@ namespace TrackpadForceClick
         private static readonly object CustomPeekPathLock = new object();
         private static string customPeekPath;
         private static int customPeekPathCheckedAt;
-        private static bool hasCustomPeekPathResult;
+        private static bool hasCustomPeekPathResult, refreshingCustomPath;
 
         private static bool IsDesktopWindow(IntPtr window)
         {
@@ -185,7 +185,9 @@ namespace TrackpadForceClick
                 foreground != root && !(desktop && IsDesktopWindow(foreground))) return null;
             PreviewTarget target = desktop ? DesktopItemSurface(point, hit, root, foregroundAtDown) :
                 type == "CabinetWClass" || type == "ExploreWClass" ? ExplorerItemSurface(point, hit, root, foregroundAtDown) : null;
-            if (type == CommonDialogClass && (foreground == root || foreground == coveringWindow))
+            if (target == null && (foreground == root || foreground == coveringWindow))
+                target = SearchResultSelection.Surface(point, hit, root, foregroundAtDown);
+            if (target == null && type == CommonDialogClass && (foreground == root || foreground == coveringWindow))
                 target = CommonPickerItemSurface(point, hit, root, foregroundAtDown);
             if (target == null && (type == "CabinetWClass" || type == "ExploreWClass"))
             {
@@ -273,9 +275,29 @@ namespace TrackpadForceClick
             {
                 if (hasCustomPeekPathResult && unchecked((uint)(Environment.TickCount - customPeekPathCheckedAt)) < 3000)
                     return customPeekPath;
-                customPeekPath = FindCustomPeekPath();
-                customPeekPathCheckedAt = Environment.TickCount;
-                hasCustomPeekPathResult = true;
+                if (!hasCustomPeekPathResult)
+                {
+                    // Preserve first-use discovery for nonstandard installations. Refresh off the UI thread thereafter.
+                    customPeekPath = FindCustomPeekPath();
+                    customPeekPathCheckedAt = Environment.TickCount;
+                    hasCustomPeekPathResult = true;
+                }
+                else if (!refreshingCustomPath)
+                {
+                    refreshingCustomPath = true;
+                    System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+                        string path = null;
+                        try { path = FindCustomPeekPath(); }
+                        catch (Exception ex) { Debug.WriteLine(ex); }
+                        lock (CustomPeekPathLock)
+                        {
+                            customPeekPath = path;
+                            customPeekPathCheckedAt = Environment.TickCount;
+                            hasCustomPeekPathResult = true;
+                            refreshingCustomPath = false;
+                        }
+                    });
+                }
                 return customPeekPath;
             }
         }
@@ -314,7 +336,7 @@ namespace TrackpadForceClick
             Action onOpening, Action beforeOpening = null)
         {
             if (target == null) return null;
-            return PreviewSession.Resolve(target, prepared, target.CommonPicker ? null : PeekPath(), status, onOpening, beforeOpening);
+            return PreviewSession.Resolve(target, prepared, target.CommonPicker || target.Search != SearchSource.None ? null : PeekPath(), status, onOpening, beforeOpening);
         }
 
         internal static PreviewSession OpenFileForTest(string absolutePath, string peekExe, Action<string> status)

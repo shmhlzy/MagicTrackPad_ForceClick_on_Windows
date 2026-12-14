@@ -12,8 +12,8 @@ namespace TrackpadForceClick
     internal enum SelectionIssue
     {
         None, ProviderPending, ViewPending, SelectionPending, ItemChanged,
-        Editing, Blank, Multiple, NotFileSystem, Missing, CoveredItemPending, AmbiguousPickerItem, PickerLocationUnresolved,
-        PickerSearchUnresolved, PickerSearchBudgetExceeded
+        SearchPathUnavailable, SearchRowChanged, Editing, Blank, Multiple, NotFileSystem, Missing, CoveredItemPending, AmbiguousPickerItem, PickerLocationUnresolved,
+        PickerSearchUnresolved, PickerSearchBudgetExceeded, NetworkUnavailable, NetworkTimeout, NetworkUnreadable, NetworkBusy
     }
 
     internal static class SelectionWakeRetry
@@ -23,9 +23,12 @@ namespace TrackpadForceClick
 
         internal static int Delay(SelectionIssue issue, int attempts, long elapsedMs)
         {
+            // A picker breadcrumb or the selected result status can lag a new row.
+            bool waitingForCaption = (issue == SelectionIssue.PickerLocationUnresolved || issue == SelectionIssue.SearchPathUnavailable)
+                && attempts <= 2 && elapsedMs < 250;
             if (issue != SelectionIssue.ProviderPending && issue != SelectionIssue.ViewPending &&
                 issue != SelectionIssue.SelectionPending && issue != SelectionIssue.ItemChanged &&
-                issue != SelectionIssue.CoveredItemPending) return 0;
+                issue != SelectionIssue.CoveredItemPending && !waitingForCaption) return 0;
             if (attempts < 1 || attempts > waits.Length) return 0;
             int wait = waits[attempts-1];
             return elapsedMs + wait < TimeoutMs ? wait : 0;
@@ -39,16 +42,22 @@ namespace TrackpadForceClick
                 case SelectionIssue.ViewPending: return "尚未定位到当前文件视图";
                 case SelectionIssue.SelectionPending: return "指针下的项目尚未成为当前选项";
                 case SelectionIssue.ItemChanged: return "指针命中项与资源管理器选项尚未一致";
+                case SelectionIssue.SearchPathUnavailable: return "请显示名称和路径列，旧版请启用“状态栏显示选中内容”";
+                case SelectionIssue.SearchRowChanged: return "搜索结果在按压时已变化，请重新深按";
                 case SelectionIssue.Editing: return "正在编辑文本";
                 case SelectionIssue.Blank: return "指针位于空白处或文件列表之外";
                 case SelectionIssue.CoveredItemPending: return "尚未确认旧预览窗下的文件项";
                 case SelectionIssue.Multiple: return "当前选中了多个项目";
                 case SelectionIssue.NotFileSystem: return "当前选项不是文件系统项目";
                 case SelectionIssue.PickerLocationUnresolved: return "无法确认选择器当前位置的文件路径";
-                case SelectionIssue.PickerSearchUnresolved: return "无法核实选择器中这条搜索结果的文件路径";
+                case SelectionIssue.PickerSearchUnresolved: return "无法核实搜索结果路径，请在“详细信息”中显示“文件夹”列";
                 case SelectionIssue.PickerSearchBudgetExceeded: return "搜索范围较大，无法在本次深按内核实这条路径";
+                case SelectionIssue.NetworkUnavailable: return "网络位置当前不可用";
+                case SelectionIssue.NetworkTimeout: return "网络文件读取超时";
+                case SelectionIssue.NetworkUnreadable: return "无法读取网络文件";
+                case SelectionIssue.NetworkBusy: return "网络预览仍在等待先前的读取";
                 case SelectionIssue.Missing: return "文件或文件夹当前不可访问";
-                case SelectionIssue.AmbiguousPickerItem: return "无法唯一确认选择器中的文件或文件夹";
+                case SelectionIssue.AmbiguousPickerItem: return "无法区分同名项，请在“详细信息”中显示“文件夹”列";
                 default: return "未取得当前选项";
             }
         }
@@ -72,6 +81,10 @@ namespace TrackpadForceClick
         internal System.Windows.Rect HoverBounds = System.Windows.Rect.Empty;
         internal bool Desktop;
         internal bool CommonPicker;
+        internal SearchSource Search;
+        internal int SearchPid;
+        internal string SearchPath;
+        internal System.Windows.Rect SearchBounds = System.Windows.Rect.Empty;
         internal System.Windows.Rect PickerRowBounds = System.Windows.Rect.Empty;
         internal string PickerPreparedLocation;
         internal bool DesktopFromPointer, DesktopItemSelected;
@@ -113,6 +126,7 @@ namespace TrackpadForceClick
     {
         internal delegate string SelectionReader(PreviewTarget target, AutomationElement cachedItem, out SelectionIssue issue);
         private static readonly SelectionWorker shellWorker = new SelectionWorker("TrackpadForceClick.Selection");
+        private static readonly SelectionWorker searchWorker = new SelectionWorker("TrackpadForceClick.SearchSelection");
         private static readonly SelectionWorker pickerWorker = new SelectionWorker("TrackpadForceClick.PickerSelection");
         private readonly SelectionWorker worker;
         private readonly PreviewTarget start;
@@ -120,8 +134,9 @@ namespace TrackpadForceClick
         internal readonly Func<PreviewTarget,bool> SameSource;
         private System.Threading.Timer delay;
         private volatile bool canceled, resolving;
-        private AutomationElement item;  // only accessed by the selection STA
+        private AutomationElement item;
         private PreviewTarget prefetchedTarget;
+        private Thread prefetchedOn;
 
         internal PreviewPreparation(PreviewTarget target, bool prefetch)
             : this(target,prefetch,ShellSelection.Read,ShellSelection.SameSource) { }
@@ -129,7 +144,8 @@ namespace TrackpadForceClick
         internal PreviewPreparation(PreviewTarget target, bool prefetch, SelectionReader reader, Func<PreviewTarget,bool> sameSource)
         {
             start = target == null ? null : target.Snapshot();
-            worker = target != null && target.CommonPicker ? pickerWorker : shellWorker;
+            worker = target != null && target.Search != SearchSource.None ? searchWorker :
+                target != null && target.CommonPicker ? pickerWorker : shellWorker;
             readSelection = reader;
             SameSource = sameSource;
             if (prefetch)
@@ -138,9 +154,15 @@ namespace TrackpadForceClick
                     if (!canceled && !resolving) worker.Enqueue(delegate {
                         if (canceled || resolving) return;
                         prefetchedTarget = start.Snapshot();
-                        item = ShellSelection.Preload(prefetchedTarget);
+                        if (start.Search != SearchSource.None)
+                        {
+                            SelectionIssue ignored;
+                            SearchResultSelection.Read(prefetchedTarget, out ignored);
+                        }
+                        else item = ShellSelection.Preload(prefetchedTarget);
+                        prefetchedOn = Thread.CurrentThread;
                     }, false);
-                }, null, start.CommonPicker ? 0 : 45, Timeout.Infinite);
+                }, null, start.CommonPicker || start.Search != SearchSource.None ? 0 : 45, Timeout.Infinite);
             }
         }
 
@@ -159,6 +181,8 @@ namespace TrackpadForceClick
             private readonly AutoResetEvent wake = new AutoResetEvent(false);
             private readonly string name;
             private Thread thread;
+            private int retired;
+            private long started;
             private Action pendingWarm, pendingRead;
 
             internal SelectionWorker(string name) { this.name = name; }
@@ -167,8 +191,14 @@ namespace TrackpadForceClick
             {
                 lock (gate)
                 {
-                    if (thread == null)
+                    // A provider can outlive the selection deadline. Allow one
+                    // replacement STA while the original call is still blocked.
+                    bool replace = deep && retired == 0 && started != 0 &&
+                        (Stopwatch.GetTimestamp() - started) * 1000 / Stopwatch.Frequency >= SelectionWakeRetry.TimeoutMs;
+                    if (thread == null || replace)
                     {
+                        if (replace) retired++;
+                        started = 0;
                         thread = new Thread(Run) { IsBackground = true, Name = name };
                         thread.SetApartmentState(ApartmentState.STA);
                         thread.Start();
@@ -181,17 +211,22 @@ namespace TrackpadForceClick
 
             private void Run()
             {
+                Thread self = Thread.CurrentThread;
                 while (true)
                 {
                     Action action;
                     lock (gate)
                     {
+                        if (thread != self) { retired--; break; }
                         action = pendingRead ?? pendingWarm;
                         if (pendingRead != null) pendingRead = null; else pendingWarm = null;
+                        started = action == null ? 0 : Stopwatch.GetTimestamp();
                     }
                     if (action == null) { wake.WaitOne(); continue; }
                     try { action(); } catch (Exception e) { Debug.WriteLine(e); }
                 }
+                CommonPickerSelection.ResetCache();
+                ShellSelection.ResetCache();
             }
         }
 
@@ -208,13 +243,18 @@ namespace TrackpadForceClick
                 {
                     bool same = snapshot.Foreground == start.Foreground && snapshot.Point == start.Point &&
                                 (snapshot.CommonPicker ? snapshot.ShellView == start.ShellView : snapshot.Hit == start.Hit);
-                    snapshot.PickerPreparedLocation = same && item != null ? prefetchedTarget.PickerPreparedLocation : null;
-                    if (same && item != null)
+                    if (snapshot.Search != SearchSource.None && snapshot.SearchPath == null && start.Search == snapshot.Search &&
+                        start.SearchPid == snapshot.SearchPid && snapshot.ShellView == start.ShellView &&
+                        prefetchedOn == Thread.CurrentThread && prefetchedTarget != null)
+                        snapshot.SearchPath = prefetchedTarget.SearchPath;
+                    bool usePrefetched = same && prefetchedOn == Thread.CurrentThread && item != null;
+                    snapshot.PickerPreparedLocation = usePrefetched ? prefetchedTarget.PickerPreparedLocation : null;
+                    if (usePrefetched)
                     {
                         snapshot.HitImageBounds = prefetchedTarget.HitImageBounds;
                         snapshot.HitNameCellBounds = prefetchedTarget.HitNameCellBounds;
                     }
-                    path = readSelection(snapshot, same ? item : null, out issue);
+                    path = readSelection(snapshot, usePrefetched ? item : null, out issue);
                     if (issue != SelectionIssue.None) item = null;
                 }
                 catch (ElementNotAvailableException) { item = null; issue = SelectionIssue.ProviderPending; }
