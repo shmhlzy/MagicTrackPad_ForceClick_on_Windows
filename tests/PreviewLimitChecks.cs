@@ -59,9 +59,17 @@ namespace TrackpadForceClick
                 parsedStream.DocumentElement.InnerText == "password" && !xmlStream.CanRead,
                 "XML from a stream preserves namespaced data and releases the input.", ref count);
 
-            Check(PeekImagePreviewer.WithinDecodeBudget(new Size(16000, 8000)) &&
-                !PeekImagePreviewer.WithinDecodeBudget(new Size(16000, 8001)),
+            Check(PeekImagePreviewer.WithinDecodeBudget(new Size(16000, 16000)) &&
+                !PeekImagePreviewer.WithinDecodeBudget(new Size(16000, 16001)),
                 "The image dimension limit uses pixel area before decoding.", ref count);
+            Check(PeekImagePreviewer.WithinDecodeBudget(new Size(16320, 12240)) &&
+                PeekImagePreviewer.WithinDecodeBudget(new Size(14204, 10652)) &&
+                !PeekImagePreviewer.WithinDecodeBudget(new Size(int.MaxValue, int.MaxValue)),
+                "Allow 200 MP phones and 151 MP cameras without integer overflow.", ref count);
+            Check(PeekImagePreviewer.LimitIssue(100000000, new Size(16000,16000)) == LocalPreviewIssue.None &&
+                PeekImagePreviewer.LimitIssue(100000001, new Size(1,1)) == LocalPreviewIssue.ImageFileTooLarge &&
+                PeekImagePreviewer.LimitIssue(42, new Size(16001,16000)) == LocalPreviewIssue.ImageTooManyPixels,
+                "Both limits are inclusive; either excess explains the refusal.", ref count);
             Check(PreviewFileAvailability.IsShareRoot(@"\\host\share\") &&
                 PreviewFileAvailability.IsShareRoot(@"\\?\UNC\host\share"), "Both UNC forms identify a share root.", ref count);
             Check(!PreviewFileAvailability.IsShareRoot(@"\\host\share\folder") &&

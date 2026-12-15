@@ -333,6 +333,12 @@ namespace TrackpadForceClick
                     background = Color.FromRgb(231, 238, 248);
                     foreground = Color.FromRgb(39, 64, 105);
                     break;
+                case LocalPreviewIssue.ImageFileTooLarge:
+                case LocalPreviewIssue.ImageTooManyPixels:
+                    label = "图片过大";
+                    background = Color.FromRgb(255, 242, 204);
+                    foreground = Color.FromRgb(111, 65, 9);
+                    break;
                 case LocalPreviewIssue.DwgTooLarge:
                 case LocalPreviewIssue.DwgRenderFailed:
                 case LocalPreviewIssue.DwgRenderTimeout:

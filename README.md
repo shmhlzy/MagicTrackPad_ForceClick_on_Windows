@@ -1,10 +1,10 @@
-# TrackpadForceClick 2.6.2
+# TrackpadForceClick 2.6.3
 
 在 Windows 11 上，用 Apple 妙控板按一下选中文件，再往下按一点，就能预览。
 
 假如一个文件夹里有十几份名字差不多的 PDF，你可以按住一份看看首页，松手关掉，再按下一份。找到要的那份，再双击打开。
 
-**[下载 TrackpadForceClick 2.6.2 便携版（Windows x64）](https://github.com/shmhlzy/MagicTrackPad_ForceClick_on_Windows/releases/download/v2.6.2/TrackpadForceClick-2.6.2-Windows-x64-Portable.zip)** · [查看版本说明](https://github.com/shmhlzy/MagicTrackPad_ForceClick_on_Windows/releases/tag/v2.6.2)
+**[下载 TrackpadForceClick 2.6.3 便携版（Windows x64）](https://github.com/shmhlzy/MagicTrackPad_ForceClick_on_Windows/releases/download/v2.6.3/TrackpadForceClick-2.6.3-Windows-x64-Portable.zip)** · [查看版本说明](https://github.com/shmhlzy/MagicTrackPad_ForceClick_on_Windows/releases/tag/v2.6.3)
 
 ## 第一次用，先看这里
 
@@ -13,7 +13,7 @@
 | 需要装什么 | 有什么用 |
 | --- | --- |
 | [MagicTrackpad2ForWindows v2.3](https://github.com/vitoplantamura/MagicTrackpad2ForWindows/releases/tag/v2.3) | 由 [vitoplantamura](https://github.com/vitoplantamura/MagicTrackpad2ForWindows) 维护的**第三方开源驱动**，负责让 Windows 读取妙控板的压力数据、控制振动。需要另行安装。 |
-| TrackpadForceClick 2.6.2 | 本仓库提供的应用，负责识别第二段按压、调节手感和预览文件。下载上面的便携版即可。 |
+| TrackpadForceClick 2.6.3 | 本仓库提供的应用，负责识别第二段按压、调节手感和预览文件。下载上面的便携版即可。 |
 
 1. **安装驱动。** 按上表中驱动发布页的说明操作。已经装好该驱动的用户可以跳过这一步。
 2. **运行应用。** 把便携版 ZIP 完整解压到一个文件夹，双击 `TrackpadForceClick.exe`。旁边的 DLL 和 `tools` 文件夹要一起保留。
@@ -69,6 +69,12 @@ DWG 和 DWT 通常会带一张小图，程序先用它打开预览，再根据�
 打开「驱动设置」只会读取当前配置。点「应用档位和驱动设置」后，涉及驱动的更改可能需要管理员授权。若提示尚未生效，重新连接妙控板即可。
 
 ## 遇到问题
+
+**图片多大能预览？** 单张图片最多 2.56 亿像素，文件大小最多 100 MB（100,000,000 字节）。两项都在范围内就会尝试解码，等于上限也可以。比如 16,320 × 12,240 的照片约 2 亿像素，文件在 100 MB 以内就能通过大小检查。超出任一上限时，窗口会显示「图片过大」并说明原因。
+
+预览会按屏幕尺寸缩小图片。超过 1.28 亿像素的大图，本地和网络各自一次只解码一张。实际内存用量还取决于图片格式和系统解码器。
+
+如果 RAW 原片超限，程序会尝试读取相机保存在文件里的 JPEG（最多 24 MiB、8,000 万像素）。成功时会标注「仅显示内嵌图」，没有可用内嵌图时仍提示「图片过大」。
 
 **有第二下振动，但没弹出预览。** 先确认勾选了「启用文件深按预览」。只选一个文件，按住时别拖动。多选、重命名、按住修饰键或无法确认文件路径时，程序会跳过预览。
 

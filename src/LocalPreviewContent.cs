@@ -140,7 +140,8 @@ namespace TrackpadForceClick
             return new KeyValuePair<string, string>(key, value);
         }
 
-        internal static LocalPreviewContent ReadCloudDetails(string path, PreviewFileAvailability snapshot, CancellationToken token)
+        internal static LocalPreviewContent ReadCloudDetails(string path, PreviewFileAvailability snapshot, CancellationToken token,
+            System.Drawing.Size imageSize = default(System.Drawing.Size))
         {
             path = path ?? string.Empty;
             token.ThrowIfCancellationRequested();
@@ -155,8 +156,16 @@ namespace TrackpadForceClick
             if (string.IsNullOrWhiteSpace(type))
                 type = extension.Length > 1 ? extension.Substring(1).ToUpperInvariant() + " 文件" : "文件";
             var details = new List<KeyValuePair<string, string>> { Detail("文件类型", type) };
+            bool overBytes = snapshot != null && snapshot.Issue == LocalPreviewIssue.ImageFileTooLarge;
+            if (overBytes) details.Add(Detail("预览限制", "文件大小超过 100 MB（100,000,000 字节）"));
+            if (snapshot != null && snapshot.Issue == LocalPreviewIssue.ImageTooManyPixels)
+            {
+                details.Add(Detail("预览限制", "像素总数超过 2.56 亿"));
+                if (!imageSize.IsEmpty) details.Add(Detail("图片尺寸", string.Format("{0} × {1} 像素", imageSize.Width, imageSize.Height)));
+            }
             if (hasMetadata && !directory && snapshot.Length >= 0)
-                details.Add(Detail("大小", FormatSize(snapshot.Length)));
+                details.Add(Detail("大小", overBytes || snapshot.Issue == LocalPreviewIssue.ImageTooManyPixels
+                    ? PeekImagePreviewer.FormatImageBytes(snapshot.Length) : FormatSize(snapshot.Length)));
             if (hasMetadata && snapshot.LastWriteTime != DateTime.MinValue)
                 details.Add(Detail("修改日期", snapshot.LastWriteTime.ToString("yyyy/MM/dd HH:mm:ss", CultureInfo.CurrentCulture)));
 

@@ -6,7 +6,8 @@ namespace TrackpadForceClick
     {
         None, PasswordRequired, Damaged, Unreadable, CloudOnly, CloudIncomplete,
         NetworkUnavailable, NetworkTimeout, NetworkUnreadable, NetworkBusy,
-        DwgNoThumbnail, DwfNoPreview, DxfNoGeometry, DwgRenderFailed, DwgRenderTimeout, VisioNoPreview, DwgTooLarge
+        DwgNoThumbnail, DwfNoPreview, DxfNoGeometry, DwgRenderFailed, DwgRenderTimeout, VisioNoPreview, DwgTooLarge,
+        ImageFileTooLarge, ImageTooManyPixels
     }
 
     internal sealed class LocalPreviewReadException : IOException

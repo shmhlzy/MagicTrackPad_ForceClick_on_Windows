@@ -316,6 +316,11 @@ namespace TrackpadForceClick
                     CommonPickerSmoke.RunSearch();
                     return 0;
                 }
+                if (args.Length == 2 && args[0] == "--image-limit-smoke")
+                {
+                    LocalPreviewChecks.ImageLimitSmoke(args[1]);
+                    return 0;
+                }
                 if (args.Length == 2 && args[0] == "--cad-preview-smoke")
                 {
                     LocalPreviewChecks.RunCadSmoke(args[1]);
@@ -429,6 +434,7 @@ namespace TrackpadForceClick
                 checks += LocalPreviewChecks.RunCloudMetadata();
                 checks += PreviewDpiChecks.Run();
                 checks += LocalPreviewChecks.RunIssues();
+                checks += LocalPreviewChecks.RunImageLimits();
                 checks += LocalPreviewChecks.RunVisio();
                 checks += LocalPreviewChecks.RunTemplates();
                 checks += LocalPreviewChecks.RunPowerPoint();

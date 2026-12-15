@@ -36,7 +36,10 @@ namespace TrackpadForceClick
         private string selectedFile;
         private bool remotePreview;
         private PreviewFileAvailability networkSnapshot;
-        private LocalPreviewIssue networkImageIssue;
+        private PreviewFileAvailability imageSnapshot;
+        private LocalPreviewIssue imageIssue;
+        private Size oversizedImageSize;
+        private bool embeddedImageOnly;
         private PreviewPreparation preparation;
         private WarmPeek warm;
         private PeekImageWindow imagePreview;
@@ -349,6 +352,14 @@ namespace TrackpadForceClick
         private void OpenCheckedFile(string file, PreviewFileAvailability snapshot)
         {
             if (remotePreview) networkSnapshot = snapshot;
+            if (snapshot.State == CloudAvailability.Available && (snapshot.Attributes & FileAttributes.Directory) == 0 &&
+                PeekImagePreviewer.Supports(file))
+            {
+                imageSnapshot = snapshot;
+                // Skip the shell cache, metadata reader and decoder for an oversized regular file.
+                if (snapshot.Length > PeekImagePreviewer.MaxFileBytes && !PeekImagePreviewer.IsRaw(file))
+                    snapshot = snapshot.WithIssue(LocalPreviewIssue.ImageFileTooLarge);
+            }
             if (snapshot.State == CloudAvailability.Available) OpenReadable(file);
             else if (!BeginLocalPreview(file, availability: snapshot)) Reject("无法显示文件属性");
         }
@@ -539,7 +550,7 @@ namespace TrackpadForceClick
                 try
                 {
                     if (metadataOnly != null)
-                        content = LocalPreviewContent.ReadCloudDetails(file, metadataOnly, token);
+                        content = LocalPreviewContent.ReadCloudDetails(file, metadataOnly, token, oversizedImageSize);
                     else if (remote)
                     {
                         try
@@ -736,8 +747,9 @@ namespace TrackpadForceClick
                 if (cached != null || closed || clearImageReady) return cached;
                 return PeekImagePreviewer.DecodeThumbnail(file, thumbnailSize);
             };
-            QueueImagePreview(anchor, area, remotePreview ? null : thumbnail,
-                delegate { return PeekImagePreviewer.Decode(file, PeekImagePreviewer.DisplayLimit(area.Size)); });
+            bool largeRaw = imageSnapshot != null && imageSnapshot.Length > PeekImagePreviewer.MaxFileBytes;
+            QueueDecodedImage(anchor, area, remotePreview || largeRaw ? null : thumbnail,
+                token => PeekImagePreviewer.DecodePreview(file, PeekImagePreviewer.DisplayLimit(area.Size), token));
             QueueImageInformation(file);
             return true;
         }
@@ -779,7 +791,13 @@ namespace TrackpadForceClick
             read.Dispose();
             if (!current || closed || localKind != LocalPreviewKind.None) return;
             imageInformation = string.IsNullOrEmpty(information) ? "图片信息不可用" : information;
-            if (imagePreview != null) imagePreview.SetImageInformation(imageInformation);
+            if (imagePreview != null) imagePreview.SetImageInformation(ImageCaption());
+        }
+
+        private string ImageCaption()
+        {
+            string info = imageInformation ?? "正在读取图片信息…";
+            return embeddedImageOnly ? "仅显示内嵌图 · " + info : info;
         }
 
         private void CancelImageInformation()
@@ -805,6 +823,15 @@ namespace TrackpadForceClick
         internal void QueueImagePreview(Rectangle anchor, Rectangle area,
             Func<BitmapSource> readThumbnail, Func<BitmapSource> decodeImage)
         {
+            QueueDecodedImage(anchor, area, readThumbnail, token => new ImageDecodeResult(decodeImage()));
+        }
+
+        private void QueueDecodedImage(Rectangle anchor, Rectangle area, Func<BitmapSource> readThumbnail,
+            Func<CancellationToken, ImageDecodeResult> decodeImage)
+        {
+            imageIssue = LocalPreviewIssue.None;
+            embeddedImageOnly = false;
+            oversizedImageSize = Size.Empty;
             // Start both reads independently. A cache miss must not add a disk
             // round trip to the clear image's decode path.
             imageAnchor = anchor;
@@ -821,7 +848,7 @@ namespace TrackpadForceClick
             if (thumbnailPending)
             {
                 thumbnailPending = ThreadPool.QueueUserWorkItem(delegate {
-                    ReadImage(ThumbnailReaders, readThumbnail, false);
+                    ReadImage(ThumbnailReaders, unused => new ImageDecodeResult(readThumbnail()), null);
                 });
                 if (!thumbnailPending) ThumbnailReaders.Release();
             }
@@ -839,41 +866,36 @@ namespace TrackpadForceClick
                 return;
             }
             ImageDecoders.WaitAsync(token).ContinueWith(wait => {
-                if (wait.Status == TaskStatus.RanToCompletion) ReadImage(ImageDecoders, decodeImage, true, clearRead);
+                if (wait.Status == TaskStatus.RanToCompletion) ReadImage(ImageDecoders, decodeImage, clearRead);
                 else
                 {
                     if (wait.IsFaulted) Debug.WriteLine(wait.Exception);
-                    PostImageReady(null, null, true, clearRead);
+                    PostImageReady(default(ImageDecodeResult), null, clearRead);
                 }
             }, TaskScheduler.Default);
         }
 
-        private async void ReadNetworkImage(Func<BitmapSource> decode, CancellationTokenSource read, CancellationToken token)
+        private async void ReadNetworkImage(Func<CancellationToken, ImageDecodeResult> decode, CancellationTokenSource read, CancellationToken token)
         {
-            BitmapSource bitmap = null;
-            LocalPreviewIssue issue = LocalPreviewIssue.None;
+            ImageDecodeResult result = default(ImageDecodeResult);
             string file = selectedFile;
             try
             {
-                bitmap = await PreviewNetwork.ReadAsync(NetworkImageReaders, workerToken => {
-                    BitmapSource image = decode();
-                    if (image != null) return image;
+                result = await PreviewNetwork.ReadAsync(NetworkImageReaders, workerToken => {
+                    var decoded = decode(workerToken);
+                    if (decoded.Image != null || decoded.Issue != LocalPreviewIssue.None) return decoded;
                     workerToken.ThrowIfCancellationRequested();
                     var snapshot = PreviewFileAvailability.Read(file, remote: true);
-                    if (snapshot.Issue != LocalPreviewIssue.None)
-                        throw new LocalPreviewReadException(snapshot.Issue, "读取网络图片失败");
-                    return null;
+                    return new ImageDecodeResult(null, snapshot.Issue == LocalPreviewIssue.None ?
+                        LocalPreviewIssue.NetworkUnreadable : snapshot.Issue);
                 }, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { issue = PreviewNetwork.Issue(ex); }
-            if (bitmap == null && issue == LocalPreviewIssue.None) issue = LocalPreviewIssue.NetworkUnreadable;
+            catch (Exception ex) { result = new ImageDecodeResult(null, PreviewNetwork.Issue(ex)); }
             BitmapSource motion = null;
-            if (bitmap != null && !closed && !thumbnailReady && !token.IsCancellationRequested)
-            {
-                motion = OpeningImage(bitmap);
-            }
-            PostImageReady(bitmap, motion, true, read, issue);
+            if (result.Image != null && !closed && !thumbnailReady && !token.IsCancellationRequested)
+                motion = OpeningImage(result.Image);
+            PostImageReady(result, motion, read);
         }
 
         internal static BitmapSource OpeningImage(BitmapSource image)
@@ -882,22 +904,24 @@ namespace TrackpadForceClick
             catch (Exception ex) { Debug.WriteLine(ex); return image; }
         }
 
-        private void ReadImage(SemaphoreSlim slot, Func<BitmapSource> read, bool clear, CancellationTokenSource clearRead = null)
+        private void ReadImage(SemaphoreSlim slot, Func<CancellationToken, ImageDecodeResult> read, CancellationTokenSource clearRead)
         {
-            BitmapSource image = null, motion = null;
+            var result = default(ImageDecodeResult);
+            BitmapSource motion = null;
             try
             {
-                if (!closed && (clearRead == null || !clearRead.IsCancellationRequested)) image = read();
-                if (clear && image != null && !closed && !thumbnailReady)
-                    motion = OpeningImage(image);
+                if (!closed && (clearRead == null || !clearRead.IsCancellationRequested))
+                    result = read(clearRead == null ? CancellationToken.None : clearRead.Token);
+                if (clearRead != null && result.Image != null && !closed && !thumbnailReady)
+                    motion = OpeningImage(result.Image);
             }
+            catch (OperationCanceledException) { }
             catch (Exception ex) { Debug.WriteLine(ex); }
             finally { slot.Release(); }
-            PostImageReady(image, motion, clear, clearRead);
+            PostImageReady(result, motion, clearRead);
         }
 
-        private void PostImageReady(BitmapSource image, BitmapSource motion, bool clear, CancellationTokenSource clearRead,
-            LocalPreviewIssue issue = LocalPreviewIssue.None)
+        private void PostImageReady(ImageDecodeResult result, BitmapSource motion, CancellationTokenSource clearRead)
         {
             if (closed && clearRead == null) return;
             try
@@ -908,9 +932,14 @@ namespace TrackpadForceClick
                         DisposeRead(clearRead);
                         if (imageCancellation != clearRead) return;
                         imageCancellation = null;
-                        networkImageIssue = issue;
+                        imageIssue = result.Issue;
+                        oversizedImageSize = result.SourceSize;
+                        embeddedImageOnly = result.EmbeddedOnly;
+                        if (embeddedImageOnly && imagePreview != null) imagePreview.SetImageInformation(ImageCaption());
+                        if (imageIssue != LocalPreviewIssue.None) thumbnailPending = false;
                     }
-                    OnImageReady(image, motion, clear);
+                    else if (imageIssue != LocalPreviewIssue.None) return;
+                    OnImageReady(result.Image, motion, clearRead != null);
                 }, null);
             }
             catch (InvalidOperationException ex)
@@ -950,7 +979,7 @@ namespace TrackpadForceClick
                     {
                         thumbnailReady = true;
                         imagePreview.UpgradeImage(image);
-                        Report("清晰图已就绪");
+                        Report(embeddedImageOnly ? "仅显示内嵌图" : "清晰图已就绪");
                     }
                 }
             }
@@ -960,11 +989,11 @@ namespace TrackpadForceClick
                 CancelImageInformation();
                 placeholderPending = false;
                 if (hoverPeek == null) timer.Stop();
-                if (networkImageIssue != LocalPreviewIssue.None)
+                if (imageIssue != LocalPreviewIssue.None)
                 {
-                    var snapshot = (networkSnapshot ?? PreviewFileAvailability.Indeterminate).WithIssue(networkImageIssue);
+                    var snapshot = (imageSnapshot ?? networkSnapshot ?? PreviewFileAvailability.Indeterminate).WithIssue(imageIssue);
                     if (imagePreview != null) ShowMetadataOnly(snapshot);
-                    else if (!BeginLocalPreview(selectedFile, availability: snapshot)) Reject("无法显示网络文件预览");
+                    else if (!BeginLocalPreview(selectedFile, availability: snapshot)) Reject("无法显示图片预览");
                     return;
                 }
                 if (!string.IsNullOrEmpty(selectedFile))
@@ -998,7 +1027,7 @@ namespace TrackpadForceClick
             {
                 string title = string.IsNullOrEmpty(selectedFile) ? "图片预览" : Path.GetFileName(selectedFile);
                 imagePreview = PeekImageWindow.Show(image, imageAnchor, imageArea, LocalPreviewDismissed,
-                    thumbnail, imageInformation ?? "正在读取图片信息…", title, target.HoverPosition != null);
+                    thumbnail, ImageCaption(), title, target.HoverPosition != null);
             }
             catch (Exception ex)
             {

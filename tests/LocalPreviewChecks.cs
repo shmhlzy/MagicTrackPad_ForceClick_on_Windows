@@ -622,7 +622,7 @@ namespace TrackpadForceClick
             }
         }
 
-        private static void WriteRawPreview(string file, bool includeOriginalSize)
+        private static void WriteRawPreview(string file, bool includeOriginalSize, uint width = 6000, uint height = 4000)
         {
             byte[] jpeg;
             using (var image = new Bitmap(48, 32))
@@ -648,8 +648,8 @@ namespace TrackpadForceClick
                 {
                     // A separate CFA image directory describes the RAW raster.
                     writer.Write((ushort)3);
-                    WriteTiffEntry(writer, 256, 6000);
-                    WriteTiffEntry(writer, 257, 4000);
+                    WriteTiffEntry(writer, 256, width);
+                    WriteTiffEntry(writer, 257, height);
                     WriteTiffEntry(writer, 262, 32803);
                     writer.Write(0u);
                 }
