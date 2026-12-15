@@ -20,6 +20,10 @@ namespace TrackpadForceClick
                 form.ShowInTaskbar = false; form.Opacity = 0; form.Show();
                 var tabs = (TabControl)form.Controls["SettingsTabs"];
                 var panel = (TableLayoutPanel)tabs.TabPages["ForceClickTab"].Controls[0].Controls[0];
+                var removal = panel.Controls["RemoveStartup"] as Button;
+                var notice = panel.Controls["StartupNotice"] as Label;
+                if (removal == null || notice == null || !notice.Text.Contains("Program Files") ||
+                    !notice.Text.Contains("README.md")) throw new InvalidDataException("Missing startup cleanup or instructions.");
                 var login = panel.Controls["LoginAtStartup"] as CheckBox;
                 var administrator = panel.Controls["LaunchAsAdministrator"] as CheckBox;
                 if (login == null || administrator == null || panel.GetRow(administrator) != panel.GetRow(login) + 1 ||

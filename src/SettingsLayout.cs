@@ -90,6 +90,10 @@ namespace TrackpadForceClick
             AddSettingRow(commands);
             AddSettingRow(startup);
             AddSettingRow(startAsAdministrator);
+            AddSettingRow(new Label { Name = "StartupNotice", ForeColor = SystemColors.GrayText,
+                Text = "自启和管理员授权会留下启动项、计划任务或 Program Files 副本。移动或删除前请先移除。旧版清理见 README.md。" });
+            AddSettingRow(removeStartup);
+            removeStartup.Anchor = AnchorStyles.Left;
             status.ForeColor = SystemColors.GrayText;
             AddSettingRow(status);
         }
@@ -126,6 +130,7 @@ namespace TrackpadForceClick
                 int indent = c == closePreviewOnFocusLoss ? Dip(18) : 0;
                 c.Margin = new Padding(indent, Dip(2), 0, Dip(gap));
             }
+            removeStartup.Padding = new Padding(Dip(10), Dip(3), Dip(10), Dip(3));
             pressureBar.Height = Dip(10);
             foreach (Button b in commands.Controls)
             {

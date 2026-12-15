@@ -1,10 +1,12 @@
-# TrackpadForceClick 2.6.3
+# TrackpadForceClick 2.6.4
 
 在 Windows 11 上，用 Apple 妙控板按一下选中文件，再往下按一点，就能预览。
 
 假如一个文件夹里有十几份名字差不多的 PDF，你可以按住一份看看首页，松手关掉，再按下一份。找到要的那份，再双击打开。
 
-**[下载 TrackpadForceClick 2.6.3 便携版（Windows x64）](https://github.com/shmhlzy/MagicTrackPad_ForceClick_on_Windows/releases/download/v2.6.3/TrackpadForceClick-2.6.3-Windows-x64-Portable.zip)** · [查看版本说明](https://github.com/shmhlzy/MagicTrackPad_ForceClick_on_Windows/releases/tag/v2.6.3)
+**[下载 TrackpadForceClick 2.6.4 便携版（Windows x64）](https://github.com/shmhlzy/MagicTrackPad_ForceClick_on_Windows/releases/download/v2.6.4/TrackpadForceClick-2.6.4-Windows-x64-Portable.zip)** · [查看版本说明](https://github.com/shmhlzy/MagicTrackPad_ForceClick_on_Windows/releases/tag/v2.6.4)
+
+[升级、移动和卸载](#cleanup) · [手动清理旧版启动项和授权](#manual-cleanup)
 
 ## 第一次用，先看这里
 
@@ -13,7 +15,7 @@
 | 需要装什么 | 有什么用 |
 | --- | --- |
 | [MagicTrackpad2ForWindows v2.3](https://github.com/vitoplantamura/MagicTrackpad2ForWindows/releases/tag/v2.3) | 由 [vitoplantamura](https://github.com/vitoplantamura/MagicTrackpad2ForWindows) 维护的**第三方开源驱动**，负责让 Windows 读取妙控板的压力数据、控制振动。需要另行安装。 |
-| TrackpadForceClick 2.6.3 | 本仓库提供的应用，负责识别第二段按压、调节手感和预览文件。下载上面的便携版即可。 |
+| TrackpadForceClick 2.6.4 | 本仓库提供的应用，负责识别第二段按压、调节手感和预览文件。下载上面的便携版即可。 |
 
 1. **安装驱动。** 按上表中驱动发布页的说明操作。已经装好该驱动的用户可以跳过这一步。
 2. **运行应用。** 把便携版 ZIP 完整解压到一个文件夹，双击 `TrackpadForceClick.exe`。旁边的 DLL 和 `tools` 文件夹要一起保留。
@@ -21,7 +23,7 @@
 
 如果提示「蓝牙振动需要授权」，点「授权本次振动…」，在 Windows 弹窗中确认。用妙控板移动一下指针，再点「试振第二段」。这次授权会在程序退出时结束。
 
-**从旧版升级**时，先右键单击托盘图标，选择「退出」，再解压并运行新版。原来的手感和预览设置会保留。
+**从旧版升级**时，如果只用了普通登录自启，退出托盘后可以原路径覆盖。开过「以管理员身份启动」的话，请先看[升级前怎么处理管理员授权](#cleanup)。手感和预览偏好会保留。
 
 ## 在哪里可以预览？
 
@@ -88,13 +90,60 @@ Everything 1.4、1.5 建议显示「名称」和「路径」两列。遇到不�
 
 **想查清是哪一步没成功。** 在设置里打开「记录最近深按」，再试一次，然后查看「最近深按记录」。这里能看到压力、耗时和结束原因。最多保留八次，只存在内存中，不记录文件名和路径。关闭记录或退出程序就会清空。
 
-## 启动、退出和卸载
+<a id="cleanup"></a>
+## 升级、移动和卸载
 
-关闭设置窗口后，程序会留在系统托盘。双击托盘图标可以重新打开设置，右键选择「退出」可以彻底关闭。设置保存在 `%LOCALAPPDATA%\TrackpadForceClick`。
+关闭设置窗口后，程序仍在托盘里运行。双击托盘图标重新打开设置，右键选「退出」才会完全关闭。日常用普通权限就可以。如果在管理员应用或部分其他应用里深按预览、第二段振动没有反应，可以考虑开启「以管理员身份启动」。
 
-日常使用建议以普通权限运行。想开机后自动运行，可以勾选「登录 Windows 后在托盘启动」。如果同时启用「以管理员身份启动」，内置预览也会以管理员权限运行。升级后第一次启动可能需要重新授权。
+### 每次更新都要先移除吗？
 
-卸载应用时，先取消两个启动选项，从托盘退出，再删除解压目录。第三方驱动独立安装，删除应用不会卸载驱动。
+| 之前怎么启动 | 升级时怎么做 |
+| --- | --- |
+| 两项都没开 | 退出托盘，完整解压新版即可 |
+| 只开了登录自启 | 保持 `TrackpadForceClick.exe` 的路径和文件名不变，退出后原地覆盖即可。要换位置则先移除，再到新位置开启 |
+| 开过管理员启动，无论是否同时登录自启 | 覆盖前先移除这份程序的启动登记和授权。更新后再按需开启，让 Windows 授权新程序 |
+
+**从 2.6.3 或更早的版本升级时**，旧版没有移除按钮。请先在旧版设置里关闭「登录 Windows 后在托盘启动」和「以管理员身份启动」，等设置更新完再退出。若只开过普通自启且路径不变，可以直接覆盖。以前的管理员任务可能缺少原便携包路径，新版无法确认它们的归属。已经覆盖、旧版打不开或仍有副本时，请按[手动清理步骤](#manual-cleanup)核对。
+
+普通自启只记下文件路径。管理员启动使用受保护的程序副本，防止普通权限进程替换已授权的程序。只开管理员启动时会创建手动任务，两项都开启时还会创建登录任务。直接覆盖便携包不会同步更新旧任务指向的副本，有可能下次登录仍运行旧版。手动启动和登录启动的授权与「授权本次振动」互相独立。
+
+### 在软件里移除当前包
+
+1. 在「两段压感与预览」页点 **移除启动项与管理员授权…**。先看程序路径和列表，打开窗口不会删除东西。
+2. 确认后点「移除所列项目」。如需管理员权限，请用当前 Windows 账户确认。程序会复查登录启动项及配套状态、管理员任务、对应的管理员偏好和当前受保护副本。不会卸载驱动或删除手感设置。
+3. 从托盘退出。如果副本还在使用，先别移动文件夹。按住 **Shift** 双击本包里的 `TrackpadForceClick.exe`，再移除一次。也可以在该目录运行 `.\TrackpadForceClick.exe --cleanup`，直接打开清理窗口。
+4. 现在可以移动、覆盖或删除便携包了。想在新位置继续自启，运行新版后重新勾选需要的选项。
+
+清理工具只处理当前账户、当前便携包。计划任务会核对来源路径和运行文件的内容。其他版本、无法确认来源的任务以及含有额外文件或目录链接的副本都会保留。
+
+<a id="manual-cleanup"></a>
+### 旧版本已删，怎么手动清理？
+
+先退出托盘。下面找不到的项目可以跳过。还有其他版本在用时，先记下要保留的任务和程序路径，拿不准就先别删。
+
+**第一步，核对两类计划任务。** 在终端输入 `whoami /user`，记下当前用户以 `S-1-` 开头的 SID。按 Win + R，输入 `taskschd.msc`，打开「任务计划程序库」根目录。用自己的 SID 替换下面的 `<SID>`。
+
+| 任务 | 作用 | 「操作」中的参数 |
+| --- | --- | --- |
+| `TrackpadForceClick-<SID>` | 登录时自动启动托盘 | `--tray` |
+| `TrackpadForceClick-Manual-<SID>` | 手动打开时使用已保存的管理员授权 | `--scheduled-manual` |
+
+查看「操作」里的程序路径，应指向第三步所说的副本。需要核对原便携路径时，可以右键导出任务，用记事本看 XML 中的 `<Source>`，早期版本可能没有这一项。确认不再使用后右键删除对应任务。只删登录任务还会保留手动授权。不要删除其他账户的任务，也不用修改 Windows 的 UAC 设置。
+
+**第二步，核对注册表。** 按 Win + R，输入 `regedit`。可以先用「文件」→「导出」备份相关键。只处理右侧认得的值，**不要删掉整个 Run 或 StartupApproved 键**。
+
+- `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` 中的 `TrackpadForceClick` 是普通登录命令。确认类似 `"D:\旧目录\TrackpadForceClick.exe" --tray` 的路径已经不用，再删除该值。
+- `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run` 中的同名值只记录启动状态。确认对应登录命令已经不存在后，可以删除这条旧状态。仅在任务管理器中「禁用」不会移除命令。
+- `HKEY_CURRENT_USER\Software\TrackpadForceClick` 下的 `LaunchAsAdministrator` 是管理员启动偏好。确认不再使用管理员任务后，可以删除这个值。如果专用键已经完全为空，可以留着，也可以删除这个空键。
+- 如果以前用过更早的 `TrackpadPeek`，也可以在前两处按相同步骤核对它的同名值。保留仍在用的版本。
+
+**第三步，核对受保护副本。** 打开 `%ProgramFiles%\TrackpadForceClick Login Startup\<SID>`。里面名称是 64 位十六进制字符串的文件夹各自对应一套程序文件。
+
+先排除仍被任何任务使用的目录，包括已禁用但想保留的任务。查看剩余目录中 `TrackpadForceClick.exe` 的「属性」→「详细信息」。确认产品和版本，检查里面只有对应的程序、随附 DLL 和可能存在的 `tools\7-Zip`，再删除已不用的那几份。被占用时先退出程序再试。遇到陌生文件或链接请先保留，不要清空整个 Program Files 或删除别人的 SID 目录。
+
+**最后复查。** 重新打开任务管理器的「启动应用」和任务计划程序。如果自己曾在 `shell:startup` 放过快捷方式，也请核对它指向的路径。
+
+设置保存在 `%LOCALAPPDATA%\TrackpadForceClick\settings.xml`，更早的版本可能有 `%LOCALAPPDATA%\TrackpadPeek\settings.xml`。这些文件不会启动程序。想保留手感和预览偏好就留下它们，卸载后确定不用再单独删除。第三方驱动独立安装，清理这些项目不会卸载它。
 
 <details>
 <summary>从源码构建和运行测试</summary>

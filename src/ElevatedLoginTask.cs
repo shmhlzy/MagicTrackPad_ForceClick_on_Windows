@@ -13,7 +13,7 @@ namespace TrackpadForceClick
 {
     internal enum ElevatedTaskKind { Logon, Manual }
 
-    internal static class ElevatedLoginTask
+    internal static partial class ElevatedLoginTask
     {
         private const string RuntimeFolderName = "TrackpadForceClick Login Startup";
         private const string ExecutableName = "TrackpadForceClick.exe";
@@ -33,14 +33,18 @@ namespace TrackpadForceClick
         private static readonly SecurityIdentifier TrustedInstaller =
             new SecurityIdentifier("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
 
-        internal static bool Exists(string userSid, ElevatedTaskKind kind = ElevatedTaskKind.Logon)
+        internal static bool Exists(string userSid, ElevatedTaskKind kind = ElevatedTaskKind.Logon, string package = null)
         {
             VerifyCurrentUser(userSid, false);
             using (var scheduler = new Scheduler())
             {
                 string executable;
                 object task = scheduler.GetManagedTask(userSid, kind, out executable);
-                try { return task != null && (bool)((dynamic)task).Enabled; }
+                try
+                {
+                    return task != null && (bool)((dynamic)task).Enabled &&
+                        (package == null || IsCurrentRegistration((string)((dynamic)task).Xml, executable, package, CurrentCopy(userSid)));
+                }
                 finally { Release(task); }
             }
         }
@@ -54,11 +58,13 @@ namespace TrackpadForceClick
                 object previous = scheduler.GetManagedTask(userSid, kind, out previousExecutable);
                 try
                 {
+                    if (previous != null)
+                        RequireCurrentRegistration((string)((dynamic)previous).Xml, previousExecutable, userSid);
                     // Publish a complete, protected payload before the scheduler can see it.
                     // An update only switches the task; a running tray can keep its old image.
                     string executable = PrepareRuntime(userSid, sourceExe);
                     int flags = (previous == null ? TaskCreate : TaskUpdate) | DontAddPrincipalAce;
-                    object registered = scheduler.Folder.RegisterTask(TaskName(userSid, kind), BuildTaskXml(userSid, executable, kind),
+                    object registered = scheduler.Folder.RegisterTask(TaskName(userSid, kind), BuildTaskXml(userSid, executable, kind, StartupPackage.Executable),
                         flags, userSid, null, InteractiveToken, TaskSecurityDescriptor(userSid, kind));
                     if (registered == null) throw new InvalidOperationException("任务计划程序没有返回注册结果。");
                     Release(registered);
@@ -75,7 +81,11 @@ namespace TrackpadForceClick
                 string executable;
                 object task = scheduler.GetManagedTask(userSid, kind, out executable);
                 if (task == null) return;
-                try { scheduler.Folder.DeleteTask(TaskName(userSid, kind), 0); }
+                try
+                {
+                    RequireCurrentRegistration((string)((dynamic)task).Xml, executable, userSid);
+                    scheduler.Folder.DeleteTask(TaskName(userSid, kind), 0);
+                }
                 finally { Release(task); }
                 // A tray launched by the task may still be using its protected payload.
             }
@@ -95,6 +105,7 @@ namespace TrackpadForceClick
                 try
                 {
                     if (task == null || !(bool)((dynamic)task).Enabled) return false;
+                    if (!SamePackage((string)((dynamic)task).Xml, expectedExecutable)) return false;
                     var files = RuntimeFiles(expectedExecutable);
                     string payloadId = HashPayload(files, true);
                     string destination = Path.Combine(UserRuntimeRoot(userSid), payloadId);
@@ -110,6 +121,51 @@ namespace TrackpadForceClick
                 }
                 finally { Release(task); }
             }
+        }
+
+        // Only a registered, protected copy can use this indirection. The task's
+        // fixed executable, arguments and working directory stay independent of
+        // the portable data path. No caller-provided directory is accepted.
+        internal static string PackageForLaunch(string userSid, string executable, ElevatedTaskKind kind)
+        {
+            string payload;
+            if (!MatchesProtectedExecutable(executable, userSid, out payload)) return executable;
+            VerifyCurrentUser(userSid, true);
+            using (var scheduler = new Scheduler())
+            {
+                string registered;
+                object task = scheduler.GetManagedTask(userSid, kind, out registered);
+                try
+                {
+                    if (task == null || !string.Equals(registered, executable, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("管理员任务与当前版本不一致。");
+                    string package = TaskPackage((string)((dynamic)task).Xml);
+                    if (package == null || !File.Exists(package))
+                        throw new FileNotFoundException("原便携包已移动，请重新设置启动权限。");
+                    StartupPackage.VerifyPath(package);
+                    if (HashPayload(RuntimeFiles(package), true) != Path.GetFileName(payload))
+                        throw new IOException("便携包已更新，请从新目录重新启动并授权。");
+                    return package;
+                }
+                finally { Release(task); }
+            }
+        }
+
+        internal static string TaskPackage(string taskXml)
+        {
+            var xml = new XmlDocument { XmlResolver = null };
+            xml.LoadXml(taskXml);
+            string path = Text(xml, "t:Task/t:RegistrationInfo/t:Source", TaskNamespaces(xml));
+            if (string.IsNullOrEmpty(path) || !Path.IsPathRooted(path) ||
+                !string.Equals(Path.GetFullPath(path), path, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(Path.GetFileName(path), ExecutableName, StringComparison.OrdinalIgnoreCase))
+                return null;
+            return path;
+        }
+
+        internal static bool SamePackage(string xml, string path)
+        {
+            return string.Equals(TaskPackage(xml), path, StringComparison.OrdinalIgnoreCase);
         }
 
         internal static bool IsProtectedManualLaunchForUser(string userSid, string executable)
@@ -157,7 +213,8 @@ namespace TrackpadForceClick
             return "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;" + permissions + ";;;" + new SecurityIdentifier(userSid).Value + ")";
         }
 
-        internal static string BuildTaskXml(string userSid, string executablePath, ElevatedTaskKind kind = ElevatedTaskKind.Logon)
+        internal static string BuildTaskXml(string userSid, string executablePath, ElevatedTaskKind kind = ElevatedTaskKind.Logon,
+            string package = null)
         {
             userSid = new SecurityIdentifier(userSid).Value;
             if (!Path.IsPathRooted(executablePath) ||
@@ -183,6 +240,12 @@ namespace TrackpadForceClick
 </Task>");
             var ns = TaskNamespaces(xml);
             bool manual = kind == ElevatedTaskKind.Manual;
+            if (package != null)
+            {
+                var source = xml.CreateElement("Source", TaskNamespace);
+                source.InnerText = Path.GetFullPath(package);
+                xml.SelectSingleNode("t:Task/t:RegistrationInfo", ns).AppendChild(source);
+            }
             xml.SelectSingleNode("t:Task/t:RegistrationInfo/t:URI", ns).InnerText = @"\" + TaskName(userSid, kind);
             if (manual)
             {

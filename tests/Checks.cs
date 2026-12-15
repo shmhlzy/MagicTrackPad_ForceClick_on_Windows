@@ -371,6 +371,11 @@ namespace TrackpadForceClick
                     CommonPickerSmoke.RunRestored(args[1], args[2]);
                     return 0;
                 }
+                if (args.Length > 0 && args[0] == "--cleanup-ui")
+                {
+                    StartupCleanupChecks.CheckWindow(args.Length > 1 ? args[1] : null);
+                    return 0;
+                }
                 if (args.Length > 0 && args[0] == "--layout")
                 {
                     LayoutChecks.Run(args.Length > 1 ? args[1] : null);
@@ -395,6 +400,7 @@ namespace TrackpadForceClick
                 TestGestures();
                 checks += GlobalFeedbackChecks.Run();
                 checks += LoginStartupChecks.Run();
+                checks += StartupCleanupChecks.Run();
                 checks += ClickProfileChecks.Run();
                 checks += CustomClickChecks.Run();
                 checks += DriverChecks.Run();

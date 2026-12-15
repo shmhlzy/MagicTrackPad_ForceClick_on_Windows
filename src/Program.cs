@@ -16,9 +16,9 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Trackpad ForceClick")]
 [assembly: AssemblyProduct("Trackpad ForceClick")]
 [assembly: AssemblyDescription("妙控板两段压感、文件预览与驱动设置")]
-[assembly: AssemblyVersion("2.6.3.0")]
-[assembly: AssemblyFileVersion("2.6.3.0")]
-[assembly: AssemblyInformationalVersion("2.6.3")]
+[assembly: AssemblyVersion("2.6.4.0")]
+[assembly: AssemblyFileVersion("2.6.4.0")]
+[assembly: AssemblyInformationalVersion("2.6.4")]
 
 namespace TrackpadForceClick
 {
@@ -41,7 +41,30 @@ namespace TrackpadForceClick
             if (Haptics.RunHelperIfRequested(args)) return;
             if (DriverSettingsApply.RunHelperIfRequested(args)) return;
             string executable = Application.ExecutablePath;
+            try { StartupPackage.Initialize(executable, args); }
+            catch (Exception ex)
+            {
+                if (Array.IndexOf(args, "--tray") < 0)
+                    MessageBox.Show("无法确认当前便携包，请按 README.md 核对启动任务。\n" + ex.Message,
+                        ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Environment.ExitCode = 3;
+                return;
+            }
             if (LoginStartup.RunHelperIfRequested(args, executable)) return;
+            if ((args.Length == 1 && args[0] == "--cleanup") ||
+                (args.Length == 0 && (Control.ModifierKeys & Keys.Shift) != 0))
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                using (var font = new Font("Microsoft YaHei UI", 10F))
+                using (var dialog = new StartupCleanupWindow(font, Screen.PrimaryScreen.WorkingArea, LoginStartup.Inspect))
+                {
+                    dialog.StartPosition = FormStartPosition.CenterScreen;
+                    dialog.ShowInTaskbar = true;
+                    Application.Run(dialog);
+                }
+                return;
+            }
             bool manuallyConfirmed = args.Length > 0 && args[0] == LoginStartup.ManualArgument;
             if (manuallyConfirmed &&
                 (args.Length != 2 || !LoginStartup.MatchesElevatedAccount(args[1])))
@@ -309,6 +332,9 @@ namespace TrackpadForceClick
         private int lastInputTick;
         private string permission = "";
         private bool button, updatingFeatures;
+        private readonly Button removeStartup = new Button {
+            AutoSize = true, Name = "RemoveStartup", Text = "移除启动项与管理员授权…"
+        };
         private StartupOptions appliedStartup;
 
         internal SettingsWindow(bool hidden, bool layoutOnly = false, Preferences settings = null)
@@ -374,6 +400,12 @@ namespace TrackpadForceClick
                 if (profile.CustomSettings != null) haptics.Fire(profile.CustomSettings.SecondStrength, lastBluetooth, lastDevice);
                 else if (profile.Index < 0) haptics.Fire(prefs.Strength, lastBluetooth, lastDevice);
                 else haptics.FireWave(profile.DeepPress, lastBluetooth, lastDevice);
+            };
+            removeStartup.Click += delegate {
+                if (layoutOnly) return;
+                using (var dialog = new StartupCleanupWindow(Font, Screen.FromControl(this).WorkingArea, LoginStartup.Inspect))
+                    dialog.ShowDialog(this);
+                if (!IsDisposed && !Disposing) ReadStartup();
             };
             if (!layoutOnly) ReadStartup();
             startup.Click += delegate { SetStartup(); };
@@ -502,7 +534,7 @@ namespace TrackpadForceClick
         private void ReadStartup()
         {
             try { appliedStartup = LoginStartup.Read(); }
-            catch (Exception e) { status.Text = "无法读取启动设置：" + e.Message; }
+            catch (Exception e) { appliedStartup = null; status.Text = "无法读取启动设置：" + e.Message; }
             SyncStartupOptions();
         }
 
@@ -518,7 +550,19 @@ namespace TrackpadForceClick
         {
             if (appliedStartup == null) return;
             var desired = new StartupOptions(startup.Checked, startAsAdministrator.Checked);
-            startup.Enabled = startAsAdministrator.Enabled = false;
+            if ((!appliedStartup.Logon && desired.Logon) || (!appliedStartup.Administrator && desired.Administrator))
+            {
+                string info = desired.Administrator ?
+                    "管理员启动会登记计划任务，并在 Program Files 存放受保护的程序副本。覆盖升级前请先移除本包的授权。" :
+                    "登录自启会在当前账户的注册表 Run 项中记录程序路径。";
+                if (MessageBox.Show(this, info + "\n\n直接移动或删除会留下这些项目。请先移除启动项与管理员授权，再退出托盘。\n\n继续启用吗？",
+                        "启动与权限", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                {
+                    SyncStartupOptions();
+                    return;
+                }
+            }
+            removeStartup.Enabled = startup.Enabled = startAsAdministrator.Enabled = false;
             try
             {
                 var change = LoginStartup.ApplyAsync(appliedStartup, desired, Application.ExecutablePath);
@@ -538,7 +582,7 @@ namespace TrackpadForceClick
                     "启动设置更新失败：" + e.Message);
             }
             catch (Exception e) { Report("启动设置更新失败：" + e.Message); }
-            finally { if (!IsDisposed && !Disposing) SyncStartupOptions(); }
+            finally { if (!IsDisposed && !Disposing) { removeStartup.Enabled = true; SyncStartupOptions(); } }
         }
         private void ShowSettings() { Show(); WindowState = FormWindowState.Normal; Activate(); }
         internal void Report(string message)

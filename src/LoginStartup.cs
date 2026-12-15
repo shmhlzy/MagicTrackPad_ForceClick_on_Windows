@@ -27,7 +27,7 @@ namespace TrackpadForceClick
         }
     }
 
-    internal static class LoginStartup
+    internal static partial class LoginStartup
     {
         internal const int CancelledByUser = 1223;
         internal const string ManualArgument = "--elevated-launch";
@@ -65,7 +65,14 @@ namespace TrackpadForceClick
 
         internal static bool ReadManualElevation()
         {
-            try { return Enabled(ReadValue(SettingsKey, AdministratorValue)); }
+            try
+            {
+                return Enabled(ReadValue(SettingsKey, AdministratorValue)) &&
+                    ElevatedLoginTask.Exists(CurrentSid(), ElevatedTaskKind.Manual, StartupPackage.Executable);
+            }
+            catch (COMException) { return false; }
+            catch (IOException) { return false; }
+            catch (InvalidOperationException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
             catch (System.Security.SecurityException) { return false; }
         }
@@ -96,6 +103,7 @@ namespace TrackpadForceClick
         {
             if (!ReadManualElevation()) return null;
             string sid = CurrentSid();
+            ElevatedLoginTask.VerifyExistingTasks(sid, true);
             ElevatedLoginTask.Register(sid, executable, ElevatedTaskKind.Manual);
             try
             {
@@ -118,13 +126,14 @@ namespace TrackpadForceClick
         internal static StartupOptions Read()
         {
             var run = ReadValue(RunKey, StartupName);
-            bool manual = Enabled(ReadValue(SettingsKey, AdministratorValue));
-            return ReadOptions(HasElevatedTask(CurrentSid(), manual), run.Value != null, manual);
+            bool manual = ReadManualElevation();
+            return ReadOptions(HasElevatedTask(CurrentSid(), manual, StartupPackage.Executable),
+                run.Kind == RegistryValueKind.String && IsOwnedCommand(StartupPackage.Executable, run.Value as string), manual);
         }
 
-        private static bool HasElevatedTask(string sid, bool mayHaveElevatedStartup)
+        private static bool HasElevatedTask(string sid, bool mayHaveElevatedStartup, string package = null)
         {
-            try { return ElevatedLoginTask.Exists(sid); }
+            try { return ElevatedLoginTask.Exists(sid, ElevatedTaskKind.Logon, package); }
             catch (COMException) { if (mayHaveElevatedStartup) throw; return false; }
             catch (UnauthorizedAccessException) { if (mayHaveElevatedStartup) throw; return false; }
         }
@@ -146,7 +155,7 @@ namespace TrackpadForceClick
                 if (process.ExitCode == WrongAccount)
                     throw new InvalidOperationException("管理员启动只能由当前 Windows 账户授权。");
                 if (process.ExitCode != 0)
-                    throw new InvalidOperationException("未能更新管理员启动任务。请检查任务计划程序是否可用，或安装位置是否可写。");
+                    throw new InvalidOperationException("未能更新管理员启动任务。请先按 README.md 核对旧任务、授权和目录权限。");
             }
         }
 
@@ -167,6 +176,7 @@ namespace TrackpadForceClick
 
         internal static bool RunHelperIfRequested(string[] args, string executable)
         {
+            if (args.Length > 0 && args[0] == CleanupArgument) return RunCleanupHelper(args);
             if (args.Length == 0 || args[0] != ConfigureArgument) return false;
             if (args.Length != 4 || !MatchesElevatedAccount(args[3]) ||
                 (args[1] != "0" && args[1] != "1") || (args[2] != "0" && args[2] != "1"))
@@ -190,12 +200,18 @@ namespace TrackpadForceClick
         private static void Apply(StartupOptions desired, string executable, string sid)
         {
             RegistryValue previousRun = ReadValue(RunKey, StartupName);
+            if (previousRun.Value != null && (previousRun.Kind != RegistryValueKind.String ||
+                !IsOwnedCommand(StartupPackage.Executable, previousRun.Value as string)))
+                throw new IOException("同名启动项不属于当前便携包。请按 README.md 手动核对。");
             RegistryValue previousPreference = ReadValue(SettingsKey, AdministratorValue);
+            if (previousPreference.Value != null && (previousPreference.Kind != RegistryValueKind.DWord || !Enabled(previousPreference)))
+                throw new IOException("无法核实管理员偏好，请按 README.md 手动核对。");
             StartupOptions prior = ReadOptions(HasElevatedTask(sid, Enabled(previousPreference)),
                 previousRun.Value != null, Enabled(previousPreference));
             bool needsElevation = NeedsConfigurationElevation(prior, desired);
             if (!IsAdministrator && needsElevation)
                 throw new UnauthorizedAccessException("更新管理员启动任务需要当前账户授权。");
+            if (needsElevation) ElevatedLoginTask.VerifyExistingTasks(sid, Enabled(previousPreference));
             bool hadManualTask = needsElevation && ElevatedLoginTask.Exists(sid, ElevatedTaskKind.Manual);
 
             ApplyManualMode(hadManualTask, desired.Administrator,
@@ -205,7 +221,7 @@ namespace TrackpadForceClick
                         WriteValue(SettingsKey, AdministratorValue,
                             desired.Administrator ? new RegistryValue(1, RegistryValueKind.DWord) : new RegistryValue());
                         WriteValue(RunKey, StartupName, desired.Mode == LoginStartupMode.Ordinary ?
-                            new RegistryValue("\"" + executable + "\" --tray", RegistryValueKind.String) : new RegistryValue());
+                            new RegistryValue("\"" + StartupPackage.Executable + "\" --tray", RegistryValueKind.String) : new RegistryValue());
                     }, delegate {
                         WriteValue(RunKey, StartupName, previousRun);
                         WriteValue(SettingsKey, AdministratorValue, previousPreference);
@@ -274,6 +290,9 @@ namespace TrackpadForceClick
             using (var key = Registry.CurrentUser.OpenSubKey(path))
             {
                 object value = key == null ? null : key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                if (value == null && key != null && Array.Exists(key.GetValueNames(),
+                        n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)))
+                    throw new IOException("无法识别注册表值 " + name + "。");
                 return value == null ? new RegistryValue() : new RegistryValue(value, key.GetValueKind(name));
             }
         }
