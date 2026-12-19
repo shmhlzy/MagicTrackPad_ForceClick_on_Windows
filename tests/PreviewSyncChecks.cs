@@ -121,7 +121,7 @@ namespace TrackpadForceClick
             Check(stopped.Task.Wait(900) && stopped.Task.Result, "cancel picker before network lookup timeout");
         }
 
-        internal static byte[] Drawing()
+        internal static byte[] Drawing(EmfType type = EmfType.EmfPlusDual)
         {
             using(var stream=new MemoryStream())
             using(var desktop=new Bitmap(32,32))
@@ -130,7 +130,7 @@ namespace TrackpadForceClick
                 var hdc=context.GetHdc();
                 try
                 {
-                    using(var meta=new Metafile(stream,hdc,new Rectangle(0,0,80,48),MetafileFrameUnit.Pixel,EmfType.EmfPlusDual))
+                    using(var meta=new Metafile(stream,hdc,new Rectangle(0,0,80,48),MetafileFrameUnit.Pixel,type))
                     using(var g=Graphics.FromImage(meta))
                     {
                         g.Clear(Color.White);
@@ -155,13 +155,38 @@ namespace TrackpadForceClick
             Check(VisioTemplatePreview.ValidateEmf(bytes,out extended) && extended,"genuine extended EMF");
             var clock=Stopwatch.StartNew();
             var preview=VisioTemplatePreview.ReadEmf(bytes,new Size(160,96),CancellationToken.None);
+            // An elevated Windows runner may have no ordinary Explorer desktop.
+            // Verify the refusal and ordinary EMF rendering independently. Ordinary
+            // builds must always get the EMF+ pixels from the separate worker.
+            Console.WriteLine("Elevated: {0}, EMF+ worker: {1}", StandalonePreview.Elevated,
+                preview != null ? "rendered" : MetafilePreviewWorker.LastIssue);
+            if (StandalonePreview.Elevated && preview == null)
+            {
+                string issue = MetafilePreviewWorker.LastIssue ?? "";
+                Check(clock.ElapsedMilliseconds < 8000 &&
+                    (issue.StartsWith("TimeoutException ") || issue.StartsWith("COMException ")),
+                    "bounded desktop handoff failure: " + issue);
+                int previous = Environment.ExitCode;
+                try
+                {
+                    Check(MetafilePreviewWorker.RunIfRequested(new[] { MetafilePreviewWorker.Argument }) &&
+                        Environment.ExitCode == 2, "elevated worker must reject EMF+ playback");
+                }
+                finally { Environment.ExitCode = previous; }
+            }
+            else VerifyDrawing(preview);
+            VerifyDrawing(VisioTemplatePreview.ReadEmf(Drawing(EmfType.EmfOnly),new Size(160,96),CancellationToken.None));
+            Console.WriteLine("Verified drawing checks in {0} ms.",clock.ElapsedMilliseconds);
+            Array.Resize(ref bytes,bytes.Length-1);
+            Check(!VisioTemplatePreview.ValidateEmf(bytes,out extended),"truncated metafile");
+        }
+
+        private static void VerifyDrawing(BitmapSource preview)
+        {
             Check(preview!=null && preview.PixelWidth<=160 && preview.PixelHeight<=96 && preview.IsFrozen,"limited EMF worker "+MetafilePreviewWorker.LastIssue);
             var pixels=new byte[preview.PixelWidth*preview.PixelHeight*4];
             preview.CopyPixels(pixels,preview.PixelWidth*4,0);
             Check(BluePixel(pixels),"worker painted the source drawing");
-            Console.WriteLine("EMF+ child rendered {0}x{1}, {2} ms.",preview.PixelWidth,preview.PixelHeight,clock.ElapsedMilliseconds);
-            Array.Resize(ref bytes,bytes.Length-1);
-            Check(!VisioTemplatePreview.ValidateEmf(bytes,out extended),"truncated metafile");
         }
     }
 }
