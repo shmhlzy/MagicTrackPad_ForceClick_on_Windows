@@ -110,7 +110,7 @@ namespace TrackpadForceClick
                 if (!CanRender) raster.Issue = LocalPreviewIssue.DwgRenderRestricted;
                 else
                 {
-                    if(waitForJob && Console.OpenStandardInput().ReadByte()!=1)return true;
+                    if (waitForJob && !PreviewJob.ReadStart(Console.OpenStandardInput())) return true;
                     using(var self=Process.GetCurrentProcess())
                     using(var ownJob=waitForJob ? null : PreviewJob.Attach(self,WorkerMemoryMiB,false))
                     using(var runtime=new PreviewPins())

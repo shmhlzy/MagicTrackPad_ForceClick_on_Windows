@@ -177,6 +177,14 @@ namespace TrackpadForceClick
             var clock=Stopwatch.StartNew();
             var header=new byte[12];
             if(!Read(input,header,clock))return;
+            // A valid little-endian canvas width can't begin with EF BB BF.
+            if (!(input is PipeStream) && header[0] == 0xef && header[1] == 0xbb && header[2] == 0xbf)
+            {
+                var tail = new byte[3];
+                if (!Read(input,tail,clock)) return;
+                Buffer.BlockCopy(header,3,header,0,9);
+                Buffer.BlockCopy(tail,0,header,9,3);
+            }
             int width=BitConverter.ToInt32(header,0),height=BitConverter.ToInt32(header,4);
             int length=BitConverter.ToInt32(header,8);
             if(width<=0 || height<=0 || width>MaxSide || height>MaxSide ||

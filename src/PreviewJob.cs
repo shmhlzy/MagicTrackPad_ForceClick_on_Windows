@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
@@ -8,6 +9,19 @@ namespace TrackpadForceClick
 {
     internal static class PreviewJob
     {
+        // .NET Framework may write the console encoding's UTF-8 preamble when
+        // Process initializes StandardInput, even for binary BaseStream writes.
+        internal static bool ReadStart(Stream input)
+        {
+            int value = input.ReadByte();
+            if (value == 0xef)
+            {
+                if (input.ReadByte() != 0xbb || input.ReadByte() != 0xbf) return false;
+                value = input.ReadByte();
+            }
+            return value == 1;
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         private struct Limits
         {

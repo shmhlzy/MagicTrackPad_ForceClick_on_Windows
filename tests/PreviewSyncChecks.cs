@@ -23,6 +23,10 @@ namespace TrackpadForceClick
         internal static int Run()
         {
             checks=0;
+            Check(PreviewJob.ReadStart(new MemoryStream(new byte[]{1})), "binary start");
+            Check(PreviewJob.ReadStart(new MemoryStream(new byte[]{0xef,0xbb,0xbf,1})), "UTF-8 console start");
+            Check(!PreviewJob.ReadStart(new MemoryStream(new byte[]{0xef,0xbb,1})), "truncated preamble");
+            Check(!PreviewJob.ReadStart(new MemoryStream(new byte[]{0xef,0xbb,0xbf,0})), "missing start signal");
             Check(PowerPointDrawing.DecodeSize(1,96000000,32,16384)==new Size(1,2048),"portrait limit");
             Check(PowerPointDrawing.DecodeSize(96000000,1,32,16384)==new Size(2048,1),"landscape limit");
             Check(PowerPointDrawing.DecodeSize(96000001,1,32,16384).IsEmpty,"input ceiling");
