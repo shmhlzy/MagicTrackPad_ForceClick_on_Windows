@@ -24,42 +24,50 @@ namespace TrackpadForceClick
                 using (var archive = new ZipArchive(file, ZipArchiveMode.Read))
                 {
                     var package = new PowerPointPackage(archive, token);
-                    string main = package.Target(string.Empty, "officeDocument") ?? "ppt/presentation.xml";
-                    XmlElement presentation = package.Read(main);
-                    string slide = FindFirstSlide(package, main, presentation);
-                    XmlElement view = package.Read(slide);
-                    string title = Path.GetFileName(path);
-                    bool template = LocalPreviewOffice.IsTemplate(Path.GetExtension(path));
-                    bool layoutOnly = view == null && template && presentation != null;
-                    BitmapSource thumb = LocalPreviewOffice.ReadThumbnail(archive, package.RelationshipDocument(string.Empty), token);
-                    if (layoutOnly)
+                    using (package.Fonts)
                     {
-                        string master = package.Target(main, "slideMaster");
-                        slide = package.Target(master, "slideLayout") ?? master;
-                        view = package.Read(slide, optional: true);
-                        if (view == null && thumb != null)
-                            return MakeContent(title, string.Empty, string.Empty, thumb, PowerPointPreviewState.Fallback, "PowerPoint · 模板缩略图");
-                    }
-                    if (view == null) throw new InvalidDataException("无法读取首张幻灯片。");
-                    string text = ReadText(view, token);
-                    string notes = ReadNotes(package, slide);
-                    if (firstPage != null && (thumb != null || notes.Length != 0 || text.Length != 0))
-                        firstPage(MakeContent(title, text, notes, thumb, PowerPointPreviewState.Loading, "正在渲染首页…"));
+                        string main = package.Target(string.Empty, "officeDocument") ?? "ppt/presentation.xml";
+                        XmlElement presentation = package.Read(main);
+                        package.Fonts.Embedded = new OfficeEmbeddedFonts(archive,main,package.RelationshipDocument(main),presentation,token);
+                        string slide = FindFirstSlide(package, main, presentation);
+                        XmlElement view = package.Read(slide);
+                        string title = Path.GetFileName(path);
+                        bool template = LocalPreviewOffice.IsTemplate(Path.GetExtension(path));
+                        bool layoutOnly = view == null && template && presentation != null;
+                        BitmapSource thumb = LocalPreviewOffice.ReadThumbnail(archive, package.RelationshipDocument(string.Empty), token);
+                        if (layoutOnly)
+                        {
+                            string master = package.Target(main, "slideMaster");
+                            slide = package.Target(master, "slideLayout") ?? master;
+                            view = package.Read(slide, optional: true);
+                            if (view == null && thumb != null)
+                                return MakeContent(title, string.Empty, string.Empty, thumb, PowerPointPreviewState.Fallback, "PowerPoint · 模板缩略图");
+                        }
+                        if (view == null) throw new InvalidDataException("无法读取首张幻灯片。");
+                        string text = ReadText(view, token);
+                        string notes = ReadNotes(package, slide);
+                        if (firstPage != null && (thumb != null || notes.Length != 0 || text.Length != 0))
+                            firstPage(MakeContent(title, text, notes, thumb, PowerPointPreviewState.Loading, "正在渲染首页…"));
 
-                    XmlElement size = PowerPointPackage.Child(presentation, "sldSz");
-                    double width = PowerPointDrawing.Dips(size, "cx", 1280);
-                    double height = PowerPointDrawing.Dips(size, "cy", 720);
-                    bool partial;
-                    BitmapSource rendered = PowerPointDrawing.Render(package, slide, view, width, height, limit, out partial);
-                    token.ThrowIfCancellationRequested();
-                    if (template && thumb != null && (rendered == null || LocalPreviewOffice.IsBlankPage(rendered, token)))
-                        return MakeContent(title, text, notes, thumb, PowerPointPreviewState.Fallback, "PowerPoint · 模板内嵌预览");
-                    if (rendered != null)
-                        return MakeContent(title, text, notes, rendered,
-                            partial ? PowerPointPreviewState.Partial : PowerPointPreviewState.Rendered,
-                            partial ? "PowerPoint · 部分首页元素或格式未显示" : layoutOnly ? "PowerPoint · 模板版式" : null);
-                    return MakeContent(title, text, notes, thumb, PowerPointPreviewState.Fallback,
-                        thumb != null ? "PowerPoint · 首页缩略图" : "PowerPoint · 首页文字");
+                        XmlElement size = PowerPointPackage.Child(presentation, "sldSz");
+                        double width = PowerPointDrawing.Dips(size, "cx", 1280);
+                        double height = PowerPointDrawing.Dips(size, "cy", 720);
+                        bool partial;
+                        BitmapSource rendered = PowerPointDrawing.Render(package, slide, view, width, height, limit, out partial);
+                        token.ThrowIfCancellationRequested();
+                        if (template && thumb != null && (rendered == null || LocalPreviewOffice.IsBlankPage(rendered, token)))
+                            return MakeContent(title, text, notes, thumb, PowerPointPreviewState.Fallback, "PowerPoint · 模板内嵌预览");
+                        if (rendered != null)
+                        {
+                            var content = MakeContent(title, text, notes, rendered,
+                                partial ? PowerPointPreviewState.Partial : PowerPointPreviewState.Rendered,
+                                package.Fonts.Summary(partial ? "PowerPoint · 部分首页元素或格式未显示" : layoutOnly ? "PowerPoint · 模板版式" : package.Fonts.HasWarnings ? "PowerPoint" : null));
+                            content.NeedsDesktopFont = package.Fonts.Embedded.NeedsDesktop;
+                            return content;
+                        }
+                        return MakeContent(title, text, notes, thumb, PowerPointPreviewState.Fallback,
+                            thumb != null ? "PowerPoint · 首页缩略图" : "PowerPoint · 首页文字");
+                    }
                 }
             }
         }
@@ -68,7 +76,7 @@ namespace TrackpadForceClick
             PowerPointPreviewState state, string summary)
         {
             return new LocalPreviewContent {
-                Kind = LocalPreviewKind.Office, Title = title, OfferPeek = true, PowerPoint = state,
+                Kind = LocalPreviewKind.Office, Title = title, PowerPoint = state,
                 Text = text, SpeakerNotes = notes, PageImage = page, Summary = summary
             };
         }
@@ -144,6 +152,8 @@ namespace TrackpadForceClick
         private readonly Dictionary<string, XmlElement> parts = new Dictionary<string, XmlElement>(StringComparer.Ordinal);
         private readonly PreviewXmlBudget xmlBudget = new PreviewXmlBudget(16 * 1024 * 1024);
         internal readonly CancellationToken Token;
+
+        internal readonly OfficeFonts Fonts = new OfficeFonts();
 
         internal PowerPointPackage(ZipArchive archive, CancellationToken token) { this.archive = archive; Token = token; }
 

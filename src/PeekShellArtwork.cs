@@ -103,7 +103,7 @@ namespace TrackpadForceClick
         {
             // Offline, recall-on-open and recall-on-data-access placeholders.
             const uint recallFlags = 0x00001000 | 0x00040000 | 0x00400000;
-            if (((uint)attributes & recallFlags) != 0 || path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
+            if (((uint)attributes & recallFlags) != 0 || PreviewNetwork.IsRemote(path)) return false;
             string root = Path.GetPathRoot(path);
             return !string.IsNullOrEmpty(root) && GetDriveType(root) != 4;
         }

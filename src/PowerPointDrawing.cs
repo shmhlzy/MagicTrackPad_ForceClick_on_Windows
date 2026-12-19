@@ -112,7 +112,7 @@ namespace TrackpadForceClick
             {
                 package.Token.ThrowIfCancellationRequested();
                 if (++shapes > ShapeLimit || depth >= GroupDepthLimit ||
-                    (!PreviewNetwork.IsReading && elapsed.ElapsedMilliseconds >= RenderBudgetMs))
+                    elapsed.ElapsedMilliseconds >= (PreviewNetwork.IsReading ? 30000 : RenderBudgetMs))
                 {
                     partial = true;
                     return;

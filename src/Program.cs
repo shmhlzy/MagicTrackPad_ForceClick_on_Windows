@@ -16,9 +16,9 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Trackpad ForceClick")]
 [assembly: AssemblyProduct("Trackpad ForceClick")]
 [assembly: AssemblyDescription("妙控板两段压感、文件预览与驱动设置")]
-[assembly: AssemblyVersion("2.6.4.0")]
-[assembly: AssemblyFileVersion("2.6.4.0")]
-[assembly: AssemblyInformationalVersion("2.6.4")]
+[assembly: AssemblyVersion("2.6.5.0")]
+[assembly: AssemblyFileVersion("2.6.5.0")]
+[assembly: AssemblyInformationalVersion("2.6.5")]
 
 namespace TrackpadForceClick
 {
@@ -36,6 +36,8 @@ namespace TrackpadForceClick
         [STAThread]
         private static void Main(string[] args)
         {
+            StandalonePreview.RememberImage();
+            if (DesktopPreviewWorker.RunIfRequested(args) || MetafilePreviewWorker.RunIfRequested(args)) return;
             if (LocalPreviewPdf.RunWorkerIfRequested(args)) return;
             if (LocalPreviewDwg.RunWorkerIfRequested(args)) return;
             if (Haptics.RunHelperIfRequested(args)) return;

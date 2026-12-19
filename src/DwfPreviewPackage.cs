@@ -169,11 +169,9 @@ namespace TrackpadForceClick
                         {
                             var pagePart = Find(entries, Attribute(page, "Source"), ParentFolder(documentPart));
                             if (pagePart == null) continue;
-                            using (var input = PreviewXmlBudget.OpenReader(pagePart.Open(), ManifestLimit))
-                            {
-                                if (input.MoveToContent() == XmlNodeType.Element && input.LocalName == "FixedPage")
-                                    ParseXpsSize(input.GetAttribute("Width"), input.GetAttribute("Height"), out width, out height);
-                            }
+                            var root = budget.ReadRoot(pagePart, ManifestLimit, token);
+                            if (root != null && root.LocalName == "FixedPage")
+                                TryXpsSize(root, out width, out height);
                         }
                     }
                 }

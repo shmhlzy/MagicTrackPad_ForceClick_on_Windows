@@ -9,7 +9,7 @@ namespace TrackpadForceClick
     internal static class PreviewSta
     {
         private static readonly SemaphoreSlim Graphics = new SemaphoreSlim(2, 2), RemoteGraphics = new SemaphoreSlim(2, 2);
-        internal static T Draw<T>(CancellationToken token, Func<CancellationToken, T> render, int networkTimeout = Timeout.Infinite)
+        internal static T Draw<T>(CancellationToken token, Func<CancellationToken, T> render, int networkTimeout = PreviewNetwork.TotalReadMs)
         {
             return Render(PreviewNetwork.IsReading ? RemoteGraphics : Graphics, "TrackpadForceClick.Drawing", token, render, networkTimeout);
         }
@@ -23,9 +23,10 @@ namespace TrackpadForceClick
         }
 
         internal static T Render<T>(SemaphoreSlim slot, string threadName, CancellationToken token,
-            Func<CancellationToken, T> render, int networkTimeout = Timeout.Infinite)
+            Func<CancellationToken, T> render, int networkTimeout = PreviewNetwork.TotalReadMs)
         {
             bool network = PreviewNetwork.IsReading;
+            if (networkTimeout < 0) networkTimeout = PreviewNetwork.TotalReadMs;
             if (!slot.Wait(QueueWaitMs, token)) throw new TimeoutException();
             var completion = new TaskCompletionSource<Result<T>>();
             CancellationTokenSource budget = null;

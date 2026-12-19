@@ -29,7 +29,7 @@ namespace TrackpadForceClick
         internal ExcelPreviewEdge[] Borders;
         internal int NumberFormat, Indent;
         internal string Horizontal, Vertical;
-        internal bool Wrap;
+        internal bool Wrap, CheckBox, UnsupportedControl;
     }
 
     internal sealed class ExcelPreviewStyles
@@ -49,7 +49,7 @@ namespace TrackpadForceClick
         private readonly Color?[] palette;
         private readonly bool date1904;
 
-        internal ExcelPreviewStyles(XmlDocument source, OfficePreviewTheme theme, bool date1904)
+        internal ExcelPreviewStyles(XmlDocument source, OfficePreviewTheme theme, bool date1904, XmlDocument features = null)
         {
             this.theme = theme;
             this.date1904 = date1904;
@@ -60,11 +60,16 @@ namespace TrackpadForceClick
             Color?[] fills = Xml.Children(Xml.Child(root, "fills"), "fill").Take(4096).Select(ReadFill).ToArray();
             ExcelPreviewEdge[][] borders = Xml.Children(Xml.Child(root, "borders"), "border").Take(4096).Select(ReadBorders).ToArray();
             XmlElement[] inherited = Xml.Children(Xml.Child(root, "cellStyleXfs"), "xf").Take(4096).ToArray();
+            var checkboxes = ExcelControls.CheckboxIds(features);
             cellFormats = Xml.Children(Xml.Child(root, "cellXfs"), "xf").Take(4096).Select(node => {
                 XmlElement parent = At(inherited, Xml.Integer(Xml.Attribute(node, "xfId"), -1));
                 var alignment = Xml.Child(node, "alignment");
                 if (alignment == null || Xml.IsOff(Xml.Attribute(node, "applyAlignment"))) alignment = Xml.Child(parent, "alignment");
+                var complement = Xml.Children(Xml.Child(node,"extLst"),"ext")
+                    .Select(e => Xml.Child(e,"xfComplement")).FirstOrDefault(c => c != null && c.NamespaceURI == ExcelControls.FeatureNamespace);
+                bool check = complement != null && checkboxes.Contains(Xml.Integer(Xml.Attribute(complement,"i"),-1));
                 return new ExcelPreviewStyle {
+                    CheckBox = check, UnsupportedControl = complement != null && !check,
                     Font = At(fonts, StyleId(node, parent, "fontId", "applyFont")) ?? defaultStyle.Font,
                     Fill = At(fills, StyleId(node, parent, "fillId", "applyFill")),
                     Borders = At(borders, StyleId(node, parent, "borderId", "applyBorder")),
@@ -114,11 +119,29 @@ namespace TrackpadForceClick
             return Xml.Integer(value);
         }
 
+        internal ExcelTextSpan RichStyle(XmlElement properties)
+        {
+            string name = Xml.Attribute(Xml.Child(properties,"rFont"),"val");
+            if (name.Length == 0) name = Xml.Attribute(Xml.Child(properties,"name"),"val");
+            string scheme = Xml.Attribute(Xml.Child(properties,"scheme"),"val");
+            if (name.Length == 0 && (scheme == "major" || scheme == "minor")) name = theme.Font(scheme);
+            double size = Xml.Number(Xml.Attribute(Xml.Child(properties,"sz"),"val"),0);
+            return new ExcelTextSpan {
+                Family = name, Size = size > 0 ? Xml.Clamp(size,5,72)*4/3 : 0,
+                Ink = ReadColor(Xml.Child(properties,"color")),
+                Bold = Xml.Child(properties,"b") == null ? (bool?)null : On(properties,"b"),
+                Italic = Xml.Child(properties,"i") == null ? (bool?)null : On(properties,"i"),
+                Underline = On(properties,"u") && Xml.Attribute(Xml.Child(properties,"u"),"val") != "none",
+                Strike = On(properties,"strike")
+            };
+        }
+
         private ExcelPreviewFont ReadFont(XmlElement source)
         {
             string name = Xml.Attribute(Xml.Child(source, "name"), "val");
             string scheme = Xml.Attribute(Xml.Child(source, "scheme"), "val");
-            if (scheme == "major" || scheme == "minor") name = theme.Font(scheme);
+            if ((scheme == "major" || scheme == "minor") && !OfficeFonts.IsSymbol(OfficeFonts.SafeName(name)))
+                name = theme.Font(scheme);
             var font = new ExcelPreviewFont {
                 Name = name.Length == 0 ? "Calibri" : name,
                 Size = Xml.Clamp(Xml.Number(Xml.Attribute(Xml.Child(source, "sz"), "val"), 11), 5, 72) * 4 / 3,

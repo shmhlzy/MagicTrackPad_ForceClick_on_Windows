@@ -20,6 +20,10 @@ namespace TrackpadForceClick
 
         internal static Size ImageSize(Size image, Size workArea, double dipX, double dipY, bool thumbnail)
         {
+            image = Positive(image);
+            workArea = Positive(workArea);
+            dipX = ValidScale(dipX);
+            dipY = ValidScale(dipY);
             int frameWidth = Math.Min(Math.Max(0, workArea.Width - 1),
                 ToPixels(2 * ImageBorderThickness, dipX));
             int frameHeight = Math.Min(Math.Max(0, workArea.Height - 1),
@@ -37,6 +41,8 @@ namespace TrackpadForceClick
 
         internal static Size FitThumbnail(Size image, Size bounds)
         {
+            image = Positive(image);
+            bounds = Positive(bounds);
             double scale = Math.Min((double)bounds.Width / image.Width, (double)bounds.Height / image.Height);
             return new Size(Math.Max(1, (int)Math.Round(image.Width * scale)), Math.Max(1, (int)Math.Round(image.Height * scale)));
         }
@@ -65,9 +71,15 @@ namespace TrackpadForceClick
                 Math.Min(ToPixels(maximum, dipsPerPixel), Math.Max(ToPixels(minimum, dipsPerPixel), preferred))));
         }
 
+        private static Size Positive(Size size) { return new Size(Math.Max(1,size.Width),Math.Max(1,size.Height)); }
+        private static double ValidScale(double dip)
+        {
+            return dip > 0 && !double.IsInfinity(dip) ? dip : 1;
+        }
+
         private static int ToPixels(double dips, double dipsPerPixel)
         {
-            return (int)Math.Ceiling(dips / dipsPerPixel);
+            return (int)Math.Ceiling(dips / ValidScale(dipsPerPixel));
         }
     }
 }

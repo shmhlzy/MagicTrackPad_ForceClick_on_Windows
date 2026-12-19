@@ -90,7 +90,8 @@ namespace TrackpadForceClick
 
         internal static FontFamily Font(string name)
         {
-            if (string.IsNullOrWhiteSpace(name) || name.Length > 80 || name.IndexOfAny(new[] { '/', '\\', ':', '#', '\0' }) >= 0)
+            name = OfficeFonts.SafeName(name);
+            if (name.Length == 0)
                 return new FontFamily("Calibri, Microsoft YaHei UI, Segoe UI");
             return new FontFamily(name + ", Microsoft YaHei UI, Segoe UI");
         }
@@ -103,7 +104,7 @@ namespace TrackpadForceClick
         private static readonly string[] Defaults = { "FFFFFF", "000000", "E7E6E6", "44546A", "4472C4", "ED7D31", "A5A5A5",
             "FFC000", "5B9BD5", "70AD47", "0563C1", "954F72" };
         private readonly Color[] colors = new Color[Keys.Length];
-        private readonly string majorFont, minorFont;
+        private readonly string majorFont, minorFont, majorEast, minorEast;
 
         internal OfficePreviewTheme(XmlDocument document)
         {
@@ -119,6 +120,8 @@ namespace TrackpadForceClick
             var fontScheme = OfficePreviewXml.Child(elements, "fontScheme");
             majorFont = FontName(fontScheme, "majorFont", "Cambria");
             minorFont = FontName(fontScheme, "minorFont", "Calibri");
+            majorEast = EastName(fontScheme, "majorFont");
+            minorEast = EastName(fontScheme, "minorFont");
         }
 
         private static string FontName(XmlNode scheme, string entry, string fallback)
@@ -127,7 +130,25 @@ namespace TrackpadForceClick
             return name.Length == 0 ? fallback : name;
         }
 
-        internal string Font(string key) { return key.StartsWith("major", StringComparison.OrdinalIgnoreCase) ? majorFont : minorFont; }
+        private static string EastName(XmlElement scheme, string name)
+        {
+            var table = OfficePreviewXml.Child(scheme, name);
+            string family = OfficePreviewXml.Attribute(OfficePreviewXml.Child(table, "ea"), "typeface");
+            if (family.Length > 0) return family;
+            string language = CultureInfo.CurrentUICulture.Name;
+            string script = language.StartsWith("ja") ? "Jpan" : language.StartsWith("ko") ? "Hang" :
+                language == "zh-TW" || language == "zh-HK" ? "Hant" : "Hans";
+            foreach (var font in OfficePreviewXml.Children(table, "font"))
+                if (OfficePreviewXml.Attribute(font, "script") == script) return OfficePreviewXml.Attribute(font, "typeface");
+            return "Microsoft YaHei UI";
+        }
+
+        internal string Font(string key)
+        {
+            bool major = key.StartsWith("major", StringComparison.OrdinalIgnoreCase);
+            if (key.EndsWith("EastAsia", StringComparison.OrdinalIgnoreCase)) return major ? majorEast : minorEast;
+            return major ? majorFont : minorFont;
+        }
 
         internal Color? ColorAt(int index) { return index >= 0 && index < colors.Length ? colors[index] : (Color?)null; }
 

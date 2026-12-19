@@ -44,13 +44,13 @@ namespace TrackpadForceClick
 
         private sealed class TextRun
         {
-            internal int Start, End, Font = -1, Size, Mask, Flags;
+            internal int Start, End, Font = -1, SymbolFont = -1, Size, Mask, Flags;
             internal Color? Ink;
         }
 
         private sealed class TextParagraph
         {
-            internal int End, Align = -1;
+            internal int End, Align = -1, BulletFont = -1;
             internal bool Bullet;
             internal char Symbol = '•';
         }
@@ -280,7 +280,8 @@ namespace TrackpadForceClick
                 if (!shape.Bounds.IsEmpty)
                 {
                     Point first = matrix.Transform(shape.Bounds.TopLeft), last = matrix.Transform(shape.Bounds.BottomRight);
-                    if (Math.Abs(first.X) > 40000 || Math.Abs(first.Y) > 40000 || Math.Abs(last.X) > 40000 || Math.Abs(last.Y) > 40000) continue;
+                    if (!(Math.Abs(first.X) <= 40000 && Math.Abs(first.Y) <= 40000 &&
+                          Math.Abs(last.X) <= 40000 && Math.Abs(last.Y) <= 40000)) continue;
                     shape.Bounds = new Rect(first, last);
                 }
                 PaintShape(draw, shape);
@@ -423,6 +424,9 @@ namespace TrackpadForceClick
                 var line = new FormattedText(value, Culture, FlowDirection.LeftToRight,
                     new Typeface(X.Font("Arial"), FontStyles.Normal, title ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal),
                     defaultSize, X.Brush(scheme[1]), 1);
+                string bulletFont;
+                if (prefix.Length != 0 && fonts.TryGetValue(style.BulletFont, out bulletFont))
+                    line.SetFontFamily(X.Font(bulletFont),0,1);
                 line.MaxTextWidth = Math.Max(1, box.Width - 12);
                 line.TextAlignment = style != null && style.Align == 1 || (style == null || style.Align < 0) && (block.Kind == 5 || block.Kind == 6)
                     ? TextAlignment.Center : style != null && style.Align == 2 ? TextAlignment.Right : TextAlignment.Left;
@@ -434,6 +438,13 @@ namespace TrackpadForceClick
                     string font;
                     if (run.Size > 0) line.SetFontSize(X.Clamp(run.Size * 4d / 3, 5, 180), offset, length);
                     if (fonts.TryGetValue(run.Font, out font)) line.SetFontFamily(X.Font(font), offset, length);
+                    if (fonts.TryGetValue(run.SymbolFont, out font))
+                    {
+                        var family = X.Font(font);
+                        for (int z=offset; z<offset+length; ++z)
+                            if (OfficeFonts.IsPrivate(value[z]) || (length == 1 && value[z] <= 255))
+                                line.SetFontFamily(family,z,1);
+                    }
                     if (run.Ink.HasValue) line.SetForegroundBrush(X.Brush(run.Ink.Value), offset, length);
                     if ((run.Mask & 1) != 0) line.SetFontWeight((run.Flags & 1) != 0 ? FontWeights.Bold : FontWeights.Normal, offset, length);
                     if ((run.Mask & 2) != 0) line.SetFontStyle((run.Flags & 2) != 0 ? FontStyles.Italic : FontStyles.Normal, offset, length);
@@ -503,7 +514,7 @@ namespace TrackpadForceClick
                         char symbol = (char)cursor.U16();
                         if (symbol >= 32 && !char.IsSurrogate(symbol)) paragraph.Symbol = symbol;
                     }
-                    if ((mask & 0x10) != 0) cursor.Skip(2);
+                    if ((mask & 0x10) != 0) paragraph.BulletFont = cursor.U16();
                     if ((mask & 0x40) != 0) cursor.Skip(2);
                     if ((mask & 0x20) != 0) cursor.Skip(4);
                     if ((mask & 0x800) != 0) paragraph.Align = cursor.U16();
@@ -526,7 +537,7 @@ namespace TrackpadForceClick
                     if ((mask & 0x10000) != 0) run.Font = cursor.U16();
                     if ((mask & 0x200000) != 0) cursor.Skip(2);
                     if ((mask & 0x400000) != 0) cursor.Skip(2);
-                    if ((mask & 0x800000) != 0) cursor.Skip(2);
+                    if ((mask & 0x800000) != 0) run.SymbolFont = cursor.U16();
                     if ((mask & 0x20000) != 0) run.Size = cursor.U16();
                     if ((mask & 0x40000) != 0) run.Ink = TextColor(cursor.I32());
                     if ((mask & 0x80000) != 0) cursor.Skip(2);

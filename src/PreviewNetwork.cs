@@ -12,7 +12,7 @@ namespace TrackpadForceClick
 {
     internal static class PreviewNetwork
     {
-        internal const int LookupWaitMs = 1400, MetadataWaitMs = 2500, ReadIdleMs = 15000;
+        internal const int LookupWaitMs = 1400, MetadataWaitMs = 2500, ReadIdleMs = 15000, TotalReadMs = 90000;
         private static readonly AsyncLocal<ReadActivity> currentRead = new AsyncLocal<ReadActivity>();
 
         internal static bool IsReading { get { return currentRead.Value != null; } }
@@ -25,7 +25,11 @@ namespace TrackpadForceClick
         internal static bool IsRemote(string path)
         {
             if (string.IsNullOrEmpty(path)) return false;
-            if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) return true;
+            if (path.IndexOf('/')>=0) path=path.Replace('/','\\');
+            if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ||
+                path.StartsWith(@"\\.\UNC\", StringComparison.OrdinalIgnoreCase) ||
+                path.StartsWith(@"\\?\GLOBALROOT\Device\Mup\",StringComparison.OrdinalIgnoreCase) ||
+                path.StartsWith(@"\\?\GLOBALROOT\Device\LanmanRedirector\",StringComparison.OrdinalIgnoreCase)) return true;
             if (path.StartsWith(@"\\?\", StringComparison.Ordinal) && path.Length >= 7 && path[5] == ':') path = path.Substring(4);
             if (path.StartsWith(@"\\", StringComparison.Ordinal))
                 return !path.StartsWith(@"\\?\", StringComparison.Ordinal) && !path.StartsWith(@"\\.\", StringComparison.Ordinal);
@@ -58,7 +62,7 @@ namespace TrackpadForceClick
                 result = WNetGetConnection(path.Substring(0, 2), remote, ref size);
             }
             if (result != 0) return path;
-            return CommonPickerSelection.CanonicalPath(remote.ToString().TrimEnd('\\') + path.Substring(2)) ?? path;
+            return CommonPickerSelection.CanonicalPath(remote.ToString().TrimEnd('\\') + path.Substring(2).Replace('/','\\')) ?? path;
         }
 
         internal static LocalPreviewIssue Issue(int error)
@@ -87,15 +91,15 @@ namespace TrackpadForceClick
         // Keep a timed-out call's slot until the provider actually returns. A new
         // remote request cannot create an unbounded number of blocked threads.
         internal static async Task<T> ReadAsync<T>(SemaphoreSlim slots, Func<CancellationToken, T> read,
-            CancellationToken token, int idleMs = ReadIdleMs, bool sta = false, int totalMs = Timeout.Infinite)
+            CancellationToken token, int idleMs = ReadIdleMs, bool sta = false, int totalMs = TotalReadMs)
         {
             token.ThrowIfCancellationRequested();
             if (!slots.Wait(0))
                 throw new LocalPreviewReadException(LocalPreviewIssue.NetworkBusy, "网络预览仍在等待先前的读取");
             var elapsed = totalMs >= 0 ? Stopwatch.StartNew() : null;
-            var activity = new ReadActivity();
             var source = CancellationTokenSource.CreateLinkedTokenSource(token);
             CancellationToken workerToken = source.Token;
+            var activity = new ReadActivity { Token=workerToken };
             var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
             Action run = delegate {
                 try { completion.TrySetResult(Invoke(read, workerToken, activity, slots)); }
@@ -155,7 +159,7 @@ namespace TrackpadForceClick
         private static void DisposeWhenFinished(Task task, CancellationTokenSource source)
         {
             task.ContinueWith(done => {
-                if (done.IsFaulted) Debug.WriteLine(done.Exception);
+                if (done.IsFaulted) done.Exception.Handle(error => true);
                 source.Dispose();
             }, TaskScheduler.Default);
         }
@@ -202,8 +206,16 @@ namespace TrackpadForceClick
             return new TrackingStream(path, share, activity);
         }
 
+        internal static void CheckSelectionCancellation()
+        {
+            PreviewPreparation.ActiveToken.ThrowIfCancellationRequested();
+            var activity = currentRead.Value;
+            if (activity!=null) activity.Token.ThrowIfCancellationRequested();
+        }
+
         private sealed class ReadActivity
         {
+            internal CancellationToken Token;
             private long last = Stopwatch.GetTimestamp();
             internal void Touch() { Interlocked.Exchange(ref last, Stopwatch.GetTimestamp()); }
             internal int IdleMilliseconds

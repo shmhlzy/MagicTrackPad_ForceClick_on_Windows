@@ -10,6 +10,9 @@ namespace TrackpadForceClick
 {
     internal sealed partial class PowerPointDrawing
     {
+        internal const int MaxCachedImages = 64;
+        internal const long ImageCacheBytes = 64L * 1024 * 1024;
+        private long remainingImageBytes = ImageCacheBytes;
         private const int SingleImageLimit = 24 * 1024 * 1024;
         private readonly PreviewPartBudget imageParts = new PreviewPartBudget(48 * 1024 * 1024);
         private const string DrawingRelationship = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -48,6 +51,7 @@ namespace TrackpadForceClick
             if (part == null) return null;
             BitmapSource source;
             if (images.TryGetValue(part, out source)) return source;
+            if (images.Count >= MaxCachedImages || remainingImageBytes < 4) return null;
             var entry = package.Entry(part);
             if (entry == null || entry.Length < 1) return null;
             string format = Path.GetExtension(part).ToLowerInvariant();
@@ -57,7 +61,7 @@ namespace TrackpadForceClick
             try
             {
                 using (var stream = imageParts.ReadBytes(entry, SingleImageLimit, package.Token))
-                    source = DecodeBitmap(stream);
+                    source = DecodeBitmap(stream, ref remainingImageBytes);
             }
             catch (IOException) { }
             catch (InvalidDataException) { }
@@ -69,22 +73,39 @@ namespace TrackpadForceClick
             return source;
         }
 
-        private static BitmapSource DecodeBitmap(MemoryStream stream)
+        internal static System.Drawing.Size DecodeSize(int width, int height, int bits, long available)
         {
+            if (width < 1 || height < 1 || (long)width * height > 96000000) return System.Drawing.Size.Empty;
+            int bytes = Math.Max(4, (bits+7)/8);
+            double scale = Math.Min(1, (double)PixelLimit/Math.Max(width,height));
+            int w=Math.Max(1,(int)Math.Round(width*scale)), h=Math.Max(1,(int)Math.Round(height*scale));
+            if ((long)w*h*bytes > available) return System.Drawing.Size.Empty;
+            return new System.Drawing.Size(w,h);
+        }
+
+        internal static BitmapSource DecodeBitmap(MemoryStream stream,ref long available)
+        {
+            if (!PreviewRaster.Embedded(stream)) return null;
             var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
             if (decoder.Frames.Count == 0) return null;
             var frame = decoder.Frames[0];
-            if (frame.PixelWidth < 1 || frame.PixelHeight < 1 || (long)frame.PixelWidth * frame.PixelHeight > 96000000)
-                return null;
-            int length = Math.Max(frame.PixelWidth, frame.PixelHeight);
+            var size = DecodeSize(frame.PixelWidth,frame.PixelHeight,frame.Format.BitsPerPixel,available);
+            if (size.IsEmpty) return null;
             stream.Position = 0;
             var image = new BitmapImage();
             image.BeginInit();
             image.StreamSource = stream;
             image.CacheOption = BitmapCacheOption.OnLoad;
-            if (length > PixelLimit)
-                image.DecodePixelWidth = Math.Max(1, (int)((long)frame.PixelWidth * PixelLimit / length));
+            if (frame.PixelWidth > PixelLimit || frame.PixelHeight > PixelLimit)
+            {
+                // Bound both axes explicitly, including the 1-pixel-wide case.
+                image.DecodePixelWidth = size.Width;
+                image.DecodePixelHeight = size.Height;
+            }
             image.EndInit();
+            long bytes = (long)image.PixelWidth * image.PixelHeight * Math.Max(4,(image.Format.BitsPerPixel+7)/8);
+            if (bytes > available || image.PixelWidth>PixelLimit || image.PixelHeight>PixelLimit) return null;
+            available -= bytes;
             image.Freeze();
             return image;
         }

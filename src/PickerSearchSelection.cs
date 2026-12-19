@@ -98,7 +98,9 @@ namespace TrackpadForceClick
                     recursive = !String.Equals(parts[2], "nonrecursive", StringComparison.OrdinalIgnoreCase);
                     if (recursive && !String.Equals(parts[2], "recursive", StringComparison.OrdinalIgnoreCase)) return null;
                 }
-                string name = Uri.UnescapeDataString(parts[0]);
+                string name;
+                try { name = Uri.UnescapeDataString(parts[0]); }
+                catch (UriFormatException) { return null; }
                 if (string.Equals(name, ThisPc, StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(name, "shell:" + ThisPc, StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(name, "shell:MyComputerFolder", StringComparison.OrdinalIgnoreCase))
@@ -128,7 +130,8 @@ namespace TrackpadForceClick
             {
                 if (PreviewNetwork.IsRemote(resultDirectory) || PreviewNetwork.IsRemote(resultPath))
                 {
-                    return CommonPickerSelection.ReadNetworkItem(delegate {
+                    return CommonPickerSelection.ReadNetworkItem(token => {
+                        token.ThrowIfCancellationRequested();
                         SelectionIssue result;
                         var item = FindKnownResult(included, excluded, resultDirectory, resultPath, rowName, nameColumn, out result);
                         return Tuple.Create(item, result);
@@ -147,7 +150,8 @@ namespace TrackpadForceClick
             {
                 // One known network scope can explain a cached result from a
                 // disconnected share without enumerating its descendants.
-                return CommonPickerSelection.ReadNetworkItem(delegate {
+                return CommonPickerSelection.ReadNetworkItem(token => {
+                        token.ThrowIfCancellationRequested();
                     var snapshot = PreviewFileAvailability.Read(included[0].Path, remote: true);
                     var result = snapshot.Issue == LocalPreviewIssue.None ? SelectionIssue.PickerSearchUnresolved :
                         CommonPickerSelection.NetworkSelectionIssue(snapshot.Issue);
@@ -247,8 +251,16 @@ namespace TrackpadForceClick
         private static bool IsLocalScope(string scope)
         {
             if (scope == null || PreviewNetwork.IsRemote(scope)) return false;
-            DriveType drive = new DriveInfo(Path.GetPathRoot(scope)).DriveType;
-            return drive == DriveType.Fixed || drive == DriveType.Removable || drive == DriveType.Ram;
+            try
+            {
+                DriveType drive = new DriveInfo(Path.GetPathRoot(scope)).DriveType;
+                return drive == DriveType.Fixed || drive == DriveType.Removable || drive == DriveType.Ram;
+            }
+            catch (ArgumentException) { return false; }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (NotSupportedException) { return false; }
+            catch (System.Security.SecurityException) { return false; }
         }
 
         private static string ResolveLocalizedDirectory(string scope, bool recursive, string display, Stopwatch elapsed)

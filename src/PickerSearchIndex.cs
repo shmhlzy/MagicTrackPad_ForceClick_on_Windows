@@ -108,7 +108,7 @@ namespace TrackpadForceClick
     internal static class PickerSearchIndex
     {
         private const int CandidateLimit = 32, LookupWaitMs = 650;
-        private static readonly SemaphoreSlim LookupSlot = new SemaphoreSlim(1, 1);
+        private static readonly SemaphoreSlim LookupSlot = new SemaphoreSlim(2, 2);
 
         internal static ShellPreviewItem Find(string rowName, string nameColumn, PickerRowMetadata metadata,
             Func<string, bool> inScope, out SelectionIssue issue, string[] folders = null)
@@ -120,16 +120,18 @@ namespace TrackpadForceClick
 
             // The Windows Search provider can take longer than the command
             // timeout to open. Keep its slot until that operation really exits.
+            var caller = PreviewPreparation.ActiveToken;
+            var deadline = Stopwatch.StartNew();
             var lookup = Task.Run(delegate {
-                try { return Lookup(name, folders); }
+                try { return Lookup(name, folders, caller, deadline); }
                 catch (Exception ex) { Debug.WriteLine(ex); return null; }
                 finally { LookupSlot.Release(); }
             });
-            if (!lookup.Wait(LookupWaitMs) || lookup.Result == null) return null;
+            if (!lookup.Wait(LookupWaitMs,caller) || lookup.Result == null) return null;
             return Confirm(lookup.Result, rowName, nameColumn, metadata, inScope, out issue);
         }
 
-        private static List<string> Lookup(string name, string[] folders)
+        private static List<string> Lookup(string name, string[] folders, CancellationToken caller, Stopwatch deadline)
         {
             // Windows Search SQL string literals escape a quote by doubling it.
             // No expression or query text from search-ms is included in the SQL.
@@ -138,7 +140,9 @@ namespace TrackpadForceClick
             using (var connection = new OleDbConnection("Provider=Search.CollatorDSO.1;Extended Properties=\"Application=Windows\";"))
             using (var command = connection.CreateCommand())
             {
+                if(caller.IsCancellationRequested || deadline.ElapsedMilliseconds>=LookupWaitMs) return null;
                 connection.Open();
+                if(caller.IsCancellationRequested || deadline.ElapsedMilliseconds>=LookupWaitMs) return null;
                 command.CommandTimeout = 1;
                 command.CommandText = "SELECT TOP " + (CandidateLimit + 1).ToString(CultureInfo.InvariantCulture) +
                     " System.ItemUrl FROM SYSTEMINDEX WHERE (System.FileName = " + quoted +
@@ -156,7 +160,7 @@ namespace TrackpadForceClick
                     {
                         // TOP applies before filtering. Even a non-file row
                         // can hide another candidate beyond the result limit.
-                        if (++rowsRead > CandidateLimit) return null;
+                        if (caller.IsCancellationRequested || deadline.ElapsedMilliseconds>=LookupWaitMs || ++rowsRead > CandidateLimit) return null;
                         string url = rows.GetValue(0) as string;
                         if (string.IsNullOrEmpty(url)) return null;
                         if (!url.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) continue;

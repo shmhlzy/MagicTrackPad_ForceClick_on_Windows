@@ -47,7 +47,8 @@ namespace TrackpadForceClick
             archive.main = FindHtml(tree);
             if (archive.main == null) throw new InvalidDataException("网页存档没有可读的 HTML 正文。");
             archive.Index(tree);
-            archive.Html = DecodeText(archive.Decode(archive.main), archive.main.Charset, true);
+            try { archive.Html = DecodeText(archive.Decode(archive.main), archive.main.Charset, true); }
+            catch (FormatException ex) { throw new InvalidDataException("网页存档正文编码无效。", ex); }
             return archive;
         }
 
@@ -55,7 +56,7 @@ namespace TrackpadForceClick
         {
             var page = new WebArchive(null, token) { Html = DecodeText(bytes, null, true) };
             string directory = Path.GetDirectoryName(Path.GetFullPath(path));
-            if (!string.IsNullOrEmpty(directory) && !directory.StartsWith(@"\\", StringComparison.Ordinal))
+            if (!string.IsNullOrEmpty(directory) && !PreviewNetwork.IsRemote(directory))
                 page.localDirectory = directory;
             return page;
         }

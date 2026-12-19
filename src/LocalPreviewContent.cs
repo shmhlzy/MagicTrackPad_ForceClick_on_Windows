@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Media.Imaging;
@@ -42,14 +41,6 @@ namespace TrackpadForceClick
             ".php", ".vbs", ".reg", ".diff", ".patch", ".sln", ".csproj", ".props", ".targets", ".css",
             ".r", ".swift", ".m", ".asm", ".tex", ".srt", ".vtt"
         };
-        private static readonly HashSet<string> PeekContentExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
-            ".doc", ".docx", ".docm", ".dot", ".dotx", ".xls", ".xlsx", ".xlsm", ".xlsb", ".ppt", ".pptx", ".pptm",
-            ".pps", ".ppsx", ".rtf", ".odt", ".ods", ".odp", ".html", ".htm", ".mht", ".mhtml", ".sqlite", ".sqlite3", ".db",
-            ".svg", ".eml", ".msg", ".avif", ".heic", ".heif", ".ico", ".webp",
-            ".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg", ".wma", ".mp4", ".m4v", ".mkv", ".mov", ".avi",
-            ".webm", ".wmv", ".mpeg", ".mpg", ".ts", ".mts", ".m2ts", ".rar", ".cab", ".iso"
-        };
-
         internal LocalPreviewKind Kind;
         internal LocalPreviewIssue Issue;
         internal string Title, Summary, Text, PageTitle;
@@ -57,13 +48,13 @@ namespace TrackpadForceClick
         internal string SpeakerNotes;
         internal PowerPointPreviewState PowerPoint;
         internal WordPreviewState Word;
+        internal bool NeedsDesktopFont;
         internal KeyValuePair<string, string>[] Details;
         internal LocalArchiveItem[] Entries;
         internal string[][] Table;
         internal ExcelSheetPreview Excel;
         internal BitmapSource Icon, PageImage, MotionPageImage;
         internal int PageIndex, PageCount;
-        internal bool OfferPeek;
 
         internal static bool IsPaged(LocalPreviewKind kind)
         {
@@ -226,21 +217,8 @@ namespace TrackpadForceClick
             details.Insert(0, Detail("文件类型", type));
             return new LocalPreviewContent {
                 Kind = LocalPreviewKind.Details, Title = DisplayName(path), Summary = summary,
-                Details = details.ToArray(), Icon = icon,
-                OfferPeek = generic && (PeekContentExtensions.Contains(extension) || HasPreviewHandler(extension))
+                Details = details.ToArray(), Icon = icon
             };
-        }
-
-        private static bool HasPreviewHandler(string extension)
-        {
-            if (string.IsNullOrEmpty(extension)) return false;
-            var handler = new StringBuilder(64);
-            uint size = (uint)handler.Capacity;
-            const uint shellExtension = 16;
-            const string previewHandler = "{8895b1c6-b41f-4c1c-a562-0d564250836f}";
-            Guid id;
-            return AssocQueryString(0, shellExtension, extension, previewHandler, handler, ref size) == 0 &&
-                Guid.TryParse(handler.ToString(), out id) && id != Guid.Empty;
         }
 
         private sealed class FolderSize
@@ -431,7 +409,6 @@ namespace TrackpadForceClick
             catch (IOException) { details = UnavailableDetails(path); }
             catch (UnauthorizedAccessException) { details = UnavailableDetails(path); }
             details.Issue = issue == LocalPreviewIssue.None ? LocalPreviewIssue.Unreadable : issue;
-            details.OfferPeek = false;
             details.Summary = null;
             if (thumbnail != null) details.Icon = thumbnail;
             if (details.Icon == null) details.Icon = PeekShellArtwork.ReadGenericFileIcon();
@@ -684,8 +661,5 @@ namespace TrackpadForceClick
             return extra > long.MaxValue - value ? long.MaxValue : value + extra;
         }
 
-        [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
-        private static extern int AssocQueryString(uint flags, uint association, string extension, string extra,
-            StringBuilder result, ref uint count);
     }
 }

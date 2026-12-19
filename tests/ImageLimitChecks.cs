@@ -58,7 +58,7 @@ namespace TrackpadForceClick
 
                 var snapshot = PreviewFileAvailability.Read(path).WithIssue(LocalPreviewIssue.ImageTooManyPixels);
                 var details = LocalPreviewContent.ReadCloudDetails(path,snapshot,CancellationToken.None,new Size(16001,16000));
-                test(details.Issue == LocalPreviewIssue.ImageTooManyPixels && !details.OfferPeek &&
+                test(details.Issue == LocalPreviewIssue.ImageTooManyPixels && !PeekFallback.AllowsContent(details.Issue) &&
                     details.Details.Any(pair=>pair.Value.Contains("16001 × 16000")) &&
                     details.Details.Any(pair=>pair.Value.Contains("2.56 亿")), "details explain the specific limit without re-opening the body");
             }

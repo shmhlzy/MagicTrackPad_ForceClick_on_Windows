@@ -22,14 +22,14 @@ namespace TrackpadForceClick
                 var invalid = ReadCad(files.Dwg, firstFrame: frame => initial = frame);
                 Check(LocalPreviewContent.Classify(files.Dwg, null) == LocalPreviewKind.Cad && initial != null && BitmapIs(initial.PageImage, true),
                     "DWG decodes an embedded DIB preview");
-                Check(initial.Summary.Contains("48 × 30") && initial.Summary.Contains("高清缩略图加载中"),
+                Check(initial.Summary.Contains("48 × 30") && initial.Summary.Contains("正在绘制高清预览"),
                     "the embedded image shows the original dimensions while the DWG worker runs");
                 ReadCad(files.PngDwg, firstFrame: frame => initial = frame);
                 Check(BitmapIs(initial.PageImage, false), "DWG decodes an embedded PNG preview");
                 Check(invalid.Kind == LocalPreviewKind.Cad && BitmapIs(invalid.PageImage, true) && invalid.Issue == LocalPreviewIssue.DwgRenderFailed,
                     "DWG render failure keeps the embedded image");
                 var landscape = ReadCad(files.ClearDwg, firstFrame: frame => initial = frame);
-                Check(initial.PageImage == null && initial.Text.Contains("高清缩略图加载中"),
+                Check(initial.PageImage == null && initial.Text.Contains("正在绘制高清预览"),
                     "DWG without an embedded image publishes a loading state");
                 Check(HasCadLines(landscape.PageImage) && landscape.PageImage.PixelWidth == 1800 &&
                     Math.Abs((double)landscape.PageImage.PixelHeight / landscape.PageImage.PixelWidth - 0.5) < 0.01,
@@ -150,7 +150,7 @@ namespace TrackpadForceClick
                 IntPtr handle = WaitForLocalWindow(session);
                 PumpUntil(() => {
                     var root = Root(handle);
-                    if (Find<TextBlock>(root, text => text.Text.Contains("高清缩略图加载中")) == null) return false;
+                    if (Find<TextBlock>(root, text => text.Text.Contains("正在绘制高清预览")) == null) return false;
                     var picture = Find<System.Windows.Controls.Image>(root, image => image.Name == "PreviewPageImage");
                     return embedded == (picture != null && picture.Source != null);
                 }, 4000, "DWG embedded thumbnail or loading state");

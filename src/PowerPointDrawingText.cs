@@ -18,9 +18,16 @@ namespace TrackpadForceClick
             internal XmlElement Properties;
         }
 
+        private sealed class EmbeddedRun
+        {
+            internal int Start, Length;
+            internal DrawingImage Image;
+        }
+
         private sealed class Paragraph
         {
             internal FormattedText Text;
+            internal List<EmbeddedRun> Outlines;
             internal double Left, Top, Advance;
             internal double HorizontalScale = 1;
             internal int Characters;
@@ -104,10 +111,10 @@ namespace TrackpadForceClick
                         if (paragraph.HorizontalScale < 1)
                         {
                             draw.PushTransform(new ScaleTransform(paragraph.HorizontalScale, 1, position.X, position.Y));
-                            draw.DrawText(paragraph.Text, position);
+                            DrawParagraph(draw, paragraph, position);
                             draw.Pop();
                         }
-                        else draw.DrawText(paragraph.Text, position);
+                        else DrawParagraph(draw, paragraph, position);
                         painted = true;
                     }
                     y += paragraph.Advance;
@@ -120,16 +127,44 @@ namespace TrackpadForceClick
             }
         }
 
+        private static void DrawParagraph(DrawingContext draw, Paragraph paragraph, Point position)
+        {
+            draw.DrawText(paragraph.Text,position);
+            if (paragraph.Outlines == null) return;
+            foreach (var mark in paragraph.Outlines)
+            {
+                var shape = paragraph.Text.BuildHighlightGeometry(position,mark.Start,mark.Length);
+                if (shape == null || shape.Bounds.IsEmpty) continue;
+                draw.DrawImage(mark.Image,shape.Bounds);
+            }
+        }
+
         private Paragraph MakeParagraph(XmlElement source, XmlElement[] paragraphFormats, List<XmlElement> defaults,
             XmlElement fontReference, Color ink, double scale, double width, int limit, bool noWrap, bool autoFit)
         {
             var builder = new StringBuilder();
             var spans = new List<TextRun>();
-            XmlElement bullet = First(paragraphFormats, "buChar");
-            if (bullet != null && First(paragraphFormats, "buNone") == null)
+            XmlElement bullet = null;
+            string bulletName = "";
+            foreach (var format in paragraphFormats)
+            {
+                if (Xml.Child(format,"buNone") != null || Xml.Child(format,"buAutoNum") != null) break;
+                bullet = Xml.Child(format,"buChar");
+                if (bullet != null) break;
+            }
+            if (bullet != null)
             {
                 string glyph = bullet.GetAttribute("char");
-                if (!string.IsNullOrEmpty(glyph)) builder.Append(glyph).Append(' ');
+                if (glyph.Length > 0 && glyph.Length <= 4)
+                {
+                    bulletName = OfficeFonts.SafeName(Xml.Value(First(paragraphFormats,"buFont"),"typeface"));
+                    if (bulletName.Length != 0 && package.Fonts.Missing(bulletName))
+                    {
+                        glyph = OfficeFonts.PlainSymbol(bulletName,glyph[0]);
+                        bulletName = "Segoe UI Symbol";
+                    }
+                    builder.Append(glyph).Append(' ');
+                }
             }
             foreach (XmlElement run in Xml.Children(source))
             {
@@ -171,6 +206,10 @@ namespace TrackpadForceClick
             XmlElement spacing = First(paragraphFormats, "lnSpc");
             double lineHeight = PointSpacing(spacing);
             if (lineHeight > 0) textBlock.LineHeight = lineHeight;
+            if (bulletName.Length != 0 && textValue.Length > 0)
+                textBlock.SetFontFamily(package.Fonts.Family(bulletName), 0, Math.Max(1, textValue.IndexOf(' ')));
+            List<EmbeddedRun> outlines = null;
+            int extraFamilies = 512;
             foreach (TextRun span in spans)
             {
                 var runFormats = new List<XmlElement> { span.Properties };
@@ -178,10 +217,47 @@ namespace TrackpadForceClick
                 string segment = textValue.Substring(span.Start, span.Length);
                 Typeface face = Face(runFormats, fontReference, segment);
                 textBlock.SetFontFamily(face.FontFamily, span.Start, span.Length);
+                string symbol = OfficeFonts.SafeName(Xml.Value(First(runFormats,"sym"),"typeface"));
+                bool dedicated = Xml.Child(span.Properties,"sym") != null &&
+                    (Xml.Child(span.Properties,"latin") == null || IsSymbolSequence(segment));
+                int start = 0;
+                while (start < segment.Length && extraFamilies > 0)
+                {
+                    int end = start + 1;
+                    int role = Script(segment[start], symbol, dedicated);
+                    while (end < segment.Length && Script(segment[end],symbol,dedicated) == role) end++;
+                    if (role == 2 || end - start != segment.Length)
+                    {
+                        var chosen = role == 2 ? package.Fonts.Family(symbol) :
+                            Face(runFormats, fontReference, segment.Substring(start,end-start)).FontFamily;
+                        textBlock.SetFontFamily(chosen,span.Start + start,end-start);
+                        extraFamilies--;
+                    }
+                    start = end;
+                }
+                if (extraFamilies == 0) partial = true;
                 textBlock.SetFontStyle(face.Style, span.Start, span.Length);
                 textBlock.SetFontWeight(face.Weight, span.Start, span.Length);
-                textBlock.SetFontSize(FontSize(runFormats, scale), span.Start, span.Length);
-                textBlock.SetForegroundBrush(new SolidColorBrush(TextColor(runFormats, ink)), span.Start, span.Length);
+                double runSize = FontSize(runFormats,scale);
+                textBlock.SetFontSize(runSize, span.Start, span.Length);
+                Brush brush = new SolidColorBrush(TextColor(runFormats, ink));
+                string family = OfficeFonts.SafeName(face.FontFamily.Source.Split(',')[0]);
+                if (dedicated && symbol.Length != 0) family = symbol;
+                if (package.Fonts.Missing(family) && package.Fonts.Embedded != null)
+                {
+                    double baseline;
+                    var image = package.Fonts.Embedded.Draw(family,segment,runSize,face.Weight == FontWeights.Bold,
+                        face.Style == FontStyles.Italic,brush,out baseline);
+                    if (image != null && image.Width < width && segment.IndexOf('\n') < 0)
+                    {
+                        if (outlines == null) outlines = new List<EmbeddedRun>();
+                        outlines.Add(new EmbeddedRun { Start=span.Start,Length=span.Length,Image=image });
+                        package.Fonts.MarkRestored(family);
+                        brush = Brushes.Transparent;
+                    }
+                    else package.Fonts.UnsupportedFont = true;
+                }
+                textBlock.SetForegroundBrush(brush,span.Start,span.Length);
                 string underline = Property(runFormats, "u");
                 if (underline.Length != 0 && underline != "none")
                     textBlock.SetTextDecorations(TextDecorations.Underline, span.Start, span.Length);
@@ -202,7 +278,7 @@ namespace TrackpadForceClick
             }
             textBlock.MaxTextWidth = maxWidth;
             return new Paragraph {
-                Text = textBlock, Left = margin, Top = before, Advance = textBlock.Height + before + after,
+                Text = textBlock, Outlines = outlines, Left = margin, Top = before, Advance = textBlock.Height + before + after,
                 Characters = textValue.Length, HorizontalScale = horizontalScale
             };
         }
@@ -260,11 +336,29 @@ namespace TrackpadForceClick
             return fallback;
         }
 
+        private static bool IsSymbolSequence(string text)
+        {
+            bool previous = false;
+            foreach (char ch in text)
+            {
+                if (char.IsWhiteSpace(ch)) { previous = false; continue; }
+                if (previous || (ch > 255 && !OfficeFonts.IsPrivate(ch))) return false;
+                previous = true;
+            }
+            return true;
+        }
+
+        private static int Script(char ch, string symbol, bool dedicated)
+        {
+            if (symbol.Length != 0 && (OfficeFonts.IsPrivate(ch) || (dedicated && ch <= 255))) return 2;
+            return OfficeFonts.EastAsian(ch) ? 1 : 0;
+        }
+
         private Typeface Face(IEnumerable<XmlElement> formats, XmlElement fontReference, string text)
         {
             bool eastAsian = false;
             foreach (char value in text)
-                if (value >= 0x2e80 && value <= 0xfeff) { eastAsian = true; break; }
+                if (OfficeFonts.EastAsian(value)) { eastAsian = true; break; }
             string name = Xml.Value(First(formats, eastAsian ? "ea" : "latin"), "typeface");
             if (name.Length == 0) name = Xml.Value(First(formats, "latin"), "typeface");
             if (name.Length == 0 || name.StartsWith("+", StringComparison.Ordinal))
@@ -284,9 +378,7 @@ namespace TrackpadForceClick
                 if (name.Length == 0) name = Xml.Value(Xml.Child(table, "latin"), "typeface");
             }
             string fallback = eastAsian ? "Microsoft YaHei UI" : "Segoe UI";
-            bool localFamilyName = name.Length > 0 && name.Length <= 128 &&
-                name.IndexOfAny(new[] { '\\', '/', ':', '#', ',', '\0' }) < 0;
-            FontFamily family = new FontFamily(localFamilyName ? name + ", " + fallback : fallback);
+            FontFamily family = package.Fonts.Family(name.Length > 0 ? name : fallback);
             string bold = Property(formats, "b"), italic = Property(formats, "i");
             return new Typeface(family, italic == "1" || italic == "true" ? FontStyles.Italic : FontStyles.Normal,
                 bold == "1" || bold == "true" ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal);

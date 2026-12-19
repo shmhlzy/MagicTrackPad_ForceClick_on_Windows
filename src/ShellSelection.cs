@@ -130,12 +130,11 @@ namespace TrackpadForceClick
             var root = AutomationElement.FromHandle(view);
             if (root == null) { issue = SelectionIssue.ProviderPending; return null; }
             var request = HitProperties();
-            AutomationElementCollection rows;
-            using (request.Activate())
-                rows = root.FindAll(TreeScope.Descendants, new AndCondition(
-                    new PropertyCondition(AutomationElement.IsOffscreenProperty, false),
-                    new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
-                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.DataItem))));
+            var rows = BoundedAutomation.Matches(root, new AndCondition(
+                new PropertyCondition(AutomationElement.IsOffscreenProperty, false),
+                new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.DataItem))),request,512);
+            if (rows == null) { issue=SelectionIssue.ProviderPending; return null; }
             var point = new System.Windows.Point(target.Point.X, target.Point.Y);
             AutomationElement match = null;
             foreach (AutomationElement row in rows)
@@ -951,7 +950,53 @@ namespace TrackpadForceClick
         // Explorer's out-of-process IShellView proxy supports its own IID. Some
         // shell views do not offer QueryInterface(IOleWindow) despite inheriting it.
         [ComImport,Guid("000214E3-0000-0000-C000-000000000046"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IShellView { [PreserveSig] int GetWindow(out IntPtr hwnd); }
+        private interface IShellView
+        {
+            [PreserveSig] int GetWindow(out IntPtr hwnd);
+            void ContextSensitiveHelp(); void TranslateAccelerator(); void EnableModeless();
+            void UIActivate(); void Refresh(); void CreateViewWindow(); void DestroyViewWindow();
+            void GetCurrentInfo(); void AddPropertySheetPages(); void SaveViewState(); void SelectItem();
+            [PreserveSig] int GetItemObject(uint item,ref Guid iid,[MarshalAs(UnmanagedType.IDispatch)] out object view);
+        }
+
+        internal static void OpenDesktopPreview(string session)
+        {
+            OpenDesktopHelper(DesktopPreviewWorker.Arguments(session), 0);
+        }
+
+        internal static void OpenMetafileWorker(string session)
+        {
+            OpenDesktopHelper(MetafilePreviewWorker.Arguments(session),0);
+        }
+
+        private static void OpenDesktopHelper(string args,int show)
+        {
+            var windows=(IShellWindows)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39")));
+            object location=0,root=null,desktop=null,folder=null,application=null;
+            IShellBrowser browser=null;
+            IShellView view=null;
+            try
+            {
+                int hwnd;
+                Guid service=new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837"), iid=typeof(IShellBrowser).GUID;
+                // GetItemObject returns the desktop automation object as IDispatch.
+                Guid shellFolderView=new Guid("00020400-0000-0000-C000-000000000046");
+                int hr=windows.FindWindowSW(ref location,ref root,8,out hwnd,1,out desktop);
+                if(hr!=0 || desktop==null) throw new COMException("无法定位 Windows 桌面。",hr);
+                hr=((IServiceProviderNative)desktop).QueryService(ref service,ref iid,out browser);
+                if(hr!=0 || browser==null) throw new COMException("无法取得桌面浏览器。",hr);
+                hr=browser.QueryActiveShellView(out view);
+                if(hr!=0 || view==null) throw new COMException("无法取得桌面视图。",hr);
+                hr=view.GetItemObject(0,ref shellFolderView,out folder);
+                if(hr!=0 || folder==null) throw new COMException("无法取得资源管理器的桌面对象。",hr);
+                application=((dynamic)folder).Application;
+                ((dynamic)application).ShellExecute(StandalonePreview.Executable,args,Environment.SystemDirectory,"open",show);
+            }
+            finally
+            {
+                Release(application); Release(folder); Release(view); Release(browser); Release(desktop); Release(windows);
+            }
+        }
 
         [ComImport,Guid("000214E2-0000-0000-C000-000000000046"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IShellBrowser

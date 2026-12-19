@@ -41,7 +41,7 @@ namespace TrackpadForceClick
                 Check(damaged.Issue == LocalPreviewIssue.Damaged && object.ReferenceEquals(damaged.Icon, thumbnail),
                     "fallback details preserve an available thumbnail");
                 var unreadable = LocalPreviewContent.ReadFallbackDetails(samples.Unreadable, CancellationToken.None);
-                Check(unreadable.Issue == LocalPreviewIssue.Unreadable && !unreadable.OfferPeek,
+                Check(unreadable.Issue == LocalPreviewIssue.Unreadable && !PeekFallback.AllowsContent(unreadable.Issue),
                     "unrecognized input only offers the unreadable notice");
                 Check(unreadable.Details.Any(row => row.Key == "大小" && row.Value.Contains("3 字节")) &&
                     unreadable.Details.Any(row => row.Key == "修改日期"), "read failures preserve file metadata");

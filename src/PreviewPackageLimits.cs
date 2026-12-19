@@ -130,6 +130,23 @@ namespace TrackpadForceClick
             return ReadBounded(bytes.OpenStream(input, limit, token), limit, token, null);
         }
 
+        // A FixedPage can be large. Only inspect its opening tag, charging the same
+        // package budgets as a full read without constructing the rest of the DOM.
+        internal XmlElement ReadRoot(ZipArchiveEntry entry, int limit, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            using (var reader = OpenReader(bytes.Open(entry, limit, token), limit))
+            {
+                while (reader.Read())
+                {
+                    Charge(reader, token);
+                    if (reader.NodeType == XmlNodeType.Element)
+                        return ReadStartTag(new XmlDocument { XmlResolver = null }, reader, token);
+                }
+                return null;
+            }
+        }
+
         private XmlDocument ReadBounded(Stream input, int limit, CancellationToken token, string preserveWhitespaceIn)
         {
             using (XmlReader reader = OpenReader(input, limit)) return ReadDocument(reader, token, preserveWhitespaceIn);
@@ -140,25 +157,40 @@ namespace TrackpadForceClick
             using (XmlReader fragment = reader.ReadSubtree()) return ReadDocument(fragment, token, "t").DocumentElement;
         }
 
+        private void Charge(XmlReader reader, CancellationToken token)
+        {
+            if ((nodesRemaining & 127) == 0) token.ThrowIfCancellationRequested();
+            if (--nodesRemaining < 0 || reader.Depth > 96 || reader.AttributeCount > 128)
+                throw new InvalidDataException("文档部件的 XML 结构超出预览限制。");
+        }
+
+        private XmlElement ReadStartTag(XmlDocument document, XmlReader reader, CancellationToken token)
+        {
+            if (reader.AttributeCount > nodesRemaining)
+                throw new InvalidDataException("文档部件的 XML 属性超出预览限制。");
+            nodesRemaining -= reader.AttributeCount;
+            XmlElement element = document.CreateElement(reader.Prefix, reader.LocalName, reader.NamespaceURI);
+            while (reader.MoveToNextAttribute())
+            {
+                token.ThrowIfCancellationRequested();
+                XmlAttribute attribute = document.CreateAttribute(reader.Prefix, reader.LocalName, reader.NamespaceURI);
+                attribute.Value = reader.Value;
+                element.Attributes.Append(attribute);
+            }
+            reader.MoveToElement();
+            return element;
+        }
+
         private XmlDocument ReadDocument(XmlReader reader, CancellationToken token, string preserveWhitespaceIn)
         {
             var document = new XmlDocument { XmlResolver = null };
             XmlNode parent = document;
             while (reader.Read())
             {
-                if ((nodesRemaining & 127) == 0) token.ThrowIfCancellationRequested();
-                if (--nodesRemaining < 0 || reader.Depth > 96 || reader.AttributeCount > 128)
-                    throw new InvalidDataException("文档部件的 XML 结构超出预览限制。");
+                Charge(reader, token);
                 if (reader.NodeType == XmlNodeType.Element)
                 {
-                    XmlElement element = document.CreateElement(reader.Prefix, reader.LocalName, reader.NamespaceURI);
-                    while (reader.MoveToNextAttribute())
-                    {
-                        XmlAttribute attribute = document.CreateAttribute(reader.Prefix, reader.LocalName, reader.NamespaceURI);
-                        attribute.Value = reader.Value;
-                        element.Attributes.Append(attribute);
-                    }
-                    reader.MoveToElement();
+                    XmlElement element = ReadStartTag(document, reader, token);
                     parent.AppendChild(element);
                     if (!reader.IsEmptyElement) parent = element;
                 }

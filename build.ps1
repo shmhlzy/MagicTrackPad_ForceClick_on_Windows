@@ -43,6 +43,8 @@ if ($Tests) {
     & $compiler @argsBase '/target:exe' '/main:TrackpadForceClick.Checks' ('/win32manifest:' + (Join-Path $PSScriptRoot 'src\app.manifest')) "/out:$checksExe" @allSources @checkSources
     if ($LASTEXITCODE -ne 0) { throw 'Checks build failed.' }
     Copy-Item -LiteralPath $cadRuntime -Destination $objDir -Force
+    & $checksExe --sync-preview
+    if ($LASTEXITCODE) { throw "Preview sync checks failed." }
     & $checksExe
     if ($LASTEXITCODE -ne 0) { throw 'Checks failed.' }
 }

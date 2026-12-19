@@ -22,7 +22,7 @@ namespace TrackpadForceClick
     {
         private sealed class LetterStyle
         {
-            internal string Family = "Calibri";
+            internal string Family = "Calibri", High, East, Complex;
             internal double Size = 44d / 3;
             internal Color Ink = Colors.Black;
             internal Color? Highlight;
@@ -41,6 +41,10 @@ namespace TrackpadForceClick
             internal bool Exact, KeepWithNext, KeepTogether, PageBreak;
         }
 
+        private readonly OfficeFonts fonts;
+        private WordFieldState field = new WordFieldState();
+        private XmlElement numbering;
+        private bool numberingLoaded;
         private readonly ZipArchive archive;
         private readonly string main;
         private readonly XmlDocument relationships;
@@ -57,8 +61,9 @@ namespace TrackpadForceClick
         internal bool Partial { get; private set; }
 
         internal WordPreviewLayout(ZipArchive archive, string main, XmlDocument relationships, XmlDocument styleDocument,
-            OfficePreviewTheme theme, bool detailed, CancellationToken token)
+            OfficePreviewTheme theme, bool detailed, CancellationToken token, OfficeFonts fonts)
         {
+            this.fonts = fonts;
             this.archive = archive;
             this.main = main;
             this.relationships = relationships;
@@ -165,6 +170,17 @@ namespace TrackpadForceClick
                     if (table != null) target.Add(table);
                     break;
                 case "sdt":
+                    var value = WordPreviewForms.Content(element);
+                    if (value != null)
+                    {
+                        var paragraph = new Paragraph();
+                        var face = new LetterStyle();
+                        ApplyLetter(face, defaultLetter);
+                        WriteControl(paragraph.Inlines, value, face);
+                        target.Add(paragraph);
+                        break;
+                    }
+                    goto case "customXml";
                 case "customXml":
                     var children = element.LocalName == "sdt" ? Xml.Child(element, "sdtContent") : element;
                     foreach (var block in Xml.Children(children)) AddBlock(target, block, width, depth + 1);
@@ -197,7 +213,7 @@ namespace TrackpadForceClick
             ApplyParagraph(look, properties);
             ApplyLetter(look.Letter, Xml.Child(properties, "rPr"));
             var paragraph = new Paragraph {
-                FontFamily = Xml.Font(look.Letter.Family), FontSize = look.Letter.Size, Foreground = Xml.Brush(look.Letter.Ink),
+                FontFamily = fonts.Family(look.Letter.Family), FontSize = look.Letter.Size, Foreground = Xml.Brush(look.Letter.Ink),
                 FontWeight = look.Letter.Bold ? FontWeights.Bold : FontWeights.Normal,
                 FontStyle = look.Letter.Italic ? FontStyles.Italic : FontStyles.Normal,
                 Margin = new Thickness(Math.Min(width / 3, look.Left), look.Before, Math.Min(width / 3, look.Right), look.After),
@@ -211,10 +227,15 @@ namespace TrackpadForceClick
             }
             if (Xml.Child(properties, "numPr") != null)
             {
-                paragraph.Inlines.Add(new Run("•\t"));
-                Partial = true;
+                if (!AddBullet(paragraph.Inlines, Xml.Child(properties, "numPr"), look.Letter))
+                {
+                    paragraph.Inlines.Add(new Run("•\t"));
+                    Partial = true;
+                }
             }
+            field = new WordFieldState();
             AddInlines(paragraph.Inlines, element, look.Letter, width, 0);
+            if (field.Hidden) fonts.UnknownControl = true;
             return paragraph;
         }
 
@@ -237,7 +258,15 @@ namespace TrackpadForceClick
                         AddInlines(target, node, inherited, width, depth + 1);
                         break;
                     case "sdt":
-                        AddInlines(target, Xml.Child(node, "sdtContent"), inherited, width, depth + 1);
+                        if (field.Hidden) break;
+                        var control = WordPreviewForms.Content(node);
+                        if (control == null) AddInlines(target, Xml.Child(node, "sdtContent"), inherited, width, depth + 1);
+                        else
+                        {
+                            var face = inherited.Copy();
+                            ApplyLetter(face, Xml.Child(Xml.Child(Xml.Child(node, "sdtContent"), "r"), "rPr"));
+                            WriteControl(target, control, face);
+                        }
                         break;
                 }
             }
@@ -254,8 +283,19 @@ namespace TrackpadForceClick
             foreach (XmlElement node in Xml.Children(element))
             {
                 if (endPage || remainingText <= 0) break;
+                if (field.Hidden && node.LocalName != "fldChar") continue;
                 switch (node.LocalName)
                 {
+                    case "fldChar":
+                        var value = field.Visit(node);
+                        if (value != null) WriteControl(target, value, face);
+                        break;
+                    case "sym":
+                        char symbol;
+                        if (OfficeFonts.TrySymbol(Xml.Attribute(node, "char"), out symbol))
+                            DrawSymbol(target, symbol, Xml.Attribute(node, "font"), face);
+                        else { Partial = true; NormalRun(target, "〔符号〕", face, "Segoe UI"); }
+                        break;
                     case "t":
                     case "delText":
                         if (node.LocalName == "t") TextRun(target, node.InnerText, face);
@@ -283,8 +323,19 @@ namespace TrackpadForceClick
                             else Partial = true;
                         }
                         break;
+                    case "control":
+                        fonts.UnknownControl = true;
+                        NormalRun(target, "〔控件待核对〕", face, "Microsoft YaHei UI");
+                        break;
                     case "pict":
                     case "object":
+                        if (node.GetElementsByTagName("control", "*").Count != 0)
+                        {
+                            fonts.UnknownControl = true;
+                            NormalRun(target, "〔控件待核对〕",face,"Microsoft YaHei UI");
+                        }
+                        Partial = true;
+                        break;
                     case "footnoteReference":
                     case "endnoteReference":
                         Partial = true;
@@ -293,13 +344,112 @@ namespace TrackpadForceClick
             }
         }
 
+        private bool AddBullet(InlineCollection target, XmlElement num, LetterStyle style)
+        {
+            if (!numberingLoaded)
+            {
+                numberingLoaded = true;
+                string path = LocalPreviewOffice.FindTarget(relationships, main, null, "numbering") ?? "word/numbering.xml";
+                var doc = LocalPreviewOffice.ReadOptionalMetadata(archive, path, token);
+                numbering = doc == null ? null : doc.DocumentElement;
+            }
+            if (numbering == null) return false;
+            string id = Xml.Attribute(Xml.Child(num,"numId"),"val");
+            string level = Xml.Attribute(Xml.Child(num,"ilvl"),"val");
+            if (level.Length == 0) level = "0";
+            var instance = Xml.Children(numbering,"num").Take(512).FirstOrDefault(n => Xml.Attribute(n,"numId") == id);
+            string abstractId = Xml.Attribute(Xml.Child(instance,"abstractNumId"),"val");
+            var def = Xml.Children(numbering,"abstractNum").Take(512).FirstOrDefault(n => Xml.Attribute(n,"abstractNumId") == abstractId);
+            var lvl = Xml.Children(def,"lvl").FirstOrDefault(n => Xml.Attribute(n,"ilvl") == level);
+            if (Xml.Attribute(Xml.Child(lvl,"numFmt"),"val") != "bullet") return false;
+            string text = Xml.Attribute(Xml.Child(lvl,"lvlText"),"val");
+            if (text.Length != 1) return false;
+            var face = style.Copy();
+            ApplyLetter(face,Xml.Child(lvl,"rPr"));
+            DrawSymbol(target, text[0], face.Family, face);
+            NormalRun(target,"\t",style,style.Family);
+            return true;
+        }
+
+        private void WriteControl(InlineCollection target, WordControlValue value, LetterStyle face)
+        {
+            fonts.UnknownControl |= value.Uncertain;
+            if (value.Font != null && value.Text.Length == 1) DrawSymbol(target,value.Text[0],value.Font,face);
+            else
+            {
+                string family = value.Uncertain || OfficeFonts.IsSymbol(face.Family) ? "Microsoft YaHei UI" : face.Family;
+                NormalRun(target,value.Text,face,family);
+            }
+            if (value.List) NormalRun(target," ▾",face,"Segoe UI Symbol");
+        }
+
+        private void DrawSymbol(InlineCollection target, char symbol, string family, LetterStyle face)
+        {
+            family = OfficeFonts.SafeName(family);
+            NormalRun(target,symbol.ToString(),face,family);
+        }
+
+        private static string FamilyFor(LetterStyle face, char ch)
+        {
+            if (OfficeFonts.IsPrivate(ch))
+            {
+                if (OfficeFonts.IsSymbol(face.Family)) return face.Family;
+                if (OfficeFonts.IsSymbol(face.High)) return face.High;
+                if (OfficeFonts.IsSymbol(face.East)) return face.East;
+            }
+            if (ch < 128 || (ch < 256 && OfficeFonts.IsSymbol(face.Family))) return face.Family;
+            if (face.East != null && OfficeFonts.EastAsian(ch)) return face.East;
+            if (face.Complex != null && ch >= 0x0590 && ch <= 0x08ff) return face.Complex;
+            return face.High ?? face.Family;
+        }
+
         private void TextRun(InlineCollection target, string value, LetterStyle face)
+        {
+            if (value.Length == 0) return;
+            string family = FamilyFor(face,value[0]);
+            int start = 0;
+            for (int i=1;i<value.Length && remainingText>0;++i)
+            {
+                string next = FamilyFor(face,value[i]);
+                if (next == family) continue;
+                NormalRun(target,value.Substring(start,i-start),face,family);
+                if (--remainingRuns <= 0) { Partial = true; return; }
+                family = next; start = i;
+            }
+            NormalRun(target,start == 0 ? value : value.Substring(start),face,family);
+        }
+
+        private void NormalRun(InlineCollection target, string value, LetterStyle face, string family)
         {
             if (value.Length == 0) return;
             if (value.Length > remainingText) value = value.Substring(0, remainingText);
             remainingText -= value.Length;
+            var selected = fonts.Family(family);
+            if (fonts.Missing(family))
+            {
+                double baseline=0;
+                DrawingImage image = !detailed || fonts.Embedded == null ? null :
+                    fonts.Embedded.Draw(family,value,face.Size,face.Bold,face.Italic,Xml.Brush(face.Ink),out baseline);
+                if (image != null)
+                {
+                    var visual = new Image { Source=image, Width=image.Width, Height=image.Height };
+                    TextBlock.SetBaselineOffset(visual,baseline);
+                    target.Add(new InlineUIContainer(visual) { BaselineAlignment = BaselineAlignment.Baseline });
+                    fonts.MarkRestored(family);
+                    return;
+                }
+                if (detailed) fonts.UnsupportedFont = true;
+                if (OfficeFonts.IsSymbol(family) || value.Any(OfficeFonts.IsPrivate))
+                {
+                    var substitute = new StringBuilder();
+                    foreach (char c in value)
+                        substitute.Append(char.IsWhiteSpace(c) ? c.ToString() : OfficeFonts.PlainSymbol(family,c));
+                    value = substitute.ToString();
+                    selected = fonts.Family("Segoe UI Symbol");
+                }
+            }
             var run = new Run(value) {
-                FontFamily = Xml.Font(face.Family), FontSize = face.Size, Foreground = Xml.Brush(face.Ink),
+                FontFamily = selected, FontSize = face.Size, Foreground = Xml.Brush(face.Ink),
                 FontWeight = face.Bold ? FontWeights.Bold : FontWeights.Normal,
                 FontStyle = face.Italic ? FontStyles.Italic : FontStyles.Normal, BaselineAlignment = face.Baseline
             };
@@ -328,16 +478,36 @@ namespace TrackpadForceClick
             return chain;
         }
 
+        private string Family(XmlElement font, string attribute, string themeKey)
+        {
+            string explicitName = OfficeFonts.SafeName(Xml.Attribute(font, attribute));
+            string key = Xml.Attribute(font,themeKey);
+            if (OfficeFonts.IsSymbol(explicitName) || key.Length == 0) return explicitName;
+            return OfficeFonts.SafeName(theme.Font(key));
+        }
+
         private void ApplyLetter(LetterStyle face, XmlElement properties)
         {
             if (properties == null) return;
             XmlElement font = Xml.Child(properties, "rFonts");
-            string name = Xml.Attribute(font, "ascii");
-            if (name.Length == 0) name = Xml.Attribute(font, "hAnsi");
-            if (name.Length == 0) name = Xml.Attribute(font, "eastAsia");
-            string themeFont = Xml.Attribute(font, "asciiTheme");
-            if (themeFont.Length > 0) name = theme.Font(themeFont);
-            if (name.Length > 0) face.Family = name;
+            if (font != null)
+            {
+                string latin = Family(font, "ascii", "asciiTheme");
+                string high = Family(font, "hAnsi", "hAnsiTheme");
+                string east = Family(font, "eastAsia", "eastAsiaTheme");
+                string complex = Family(font, "cs", "cstheme");
+                if (latin.Length != 0 || high.Length != 0)
+                    face.Family = latin.Length == 0 ? high : latin;
+                if (high.Length != 0) face.High = high;
+                else if (latin.Length != 0) face.High = latin;
+                if (east.Length != 0)
+                {
+                    face.East = east;
+                    if (latin.Length == 0 && high.Length == 0 && OfficeFonts.IsSymbol(east))
+                        face.Family = face.High = east;
+                }
+                if (complex.Length != 0) face.Complex = complex;
+            }
             face.Size = Xml.Clamp(Xml.Number(Xml.Attribute(Xml.Child(properties, "sz"), "val"), face.Size * 1.5) * 2 / 3, 5, 110);
             face.Bold = Flag(properties, "b", face.Bold);
             face.Italic = Flag(properties, "i", face.Italic);
@@ -426,15 +596,26 @@ namespace TrackpadForceClick
         private static double Twips(XmlElement element, string name, double fallback)
         { return Xml.Number(Xml.Attribute(element, name), fallback * 15) / 15; }
 
+        private static IEnumerable<XmlElement> TableItems(XmlElement parent, string kind)
+        {
+            foreach (var node in Xml.Children(parent))
+            {
+                if (node.LocalName == kind) yield return node;
+                if (node.LocalName != "sdt" && node.LocalName != "customXml") continue;
+                foreach (var item in Xml.Children(node.LocalName == "sdt" ? Xml.Child(node,"sdtContent") : node,kind))
+                    yield return item;
+            }
+        }
+
         private Table TableFor(XmlElement element, double width, int depth)
         {
             if (remainingCells <= 0) { Partial = true; return null; }
-            var input = Xml.Children(element, "tr").Take(detailed ? 32 : 6).ToList();
+            var input = TableItems(element, "tr").Take(detailed ? 32 : 6).ToList();
             if (input.Count == 0) return null;
             var grid = Xml.Children(Xml.Child(element, "tblGrid"), "gridCol").Take(16)
                 .Select(column => Xml.Clamp(Twips(column, "w", 60), 10, 4000)).ToList();
             if (grid.Count == 0) grid.AddRange(Enumerable.Repeat(1d, Math.Min(16, input.Max(row =>
-                Xml.Children(row, "tc").Sum(cell => ColumnSpan(cell))))));
+                TableItems(row, "tc").Sum(cell => ColumnSpan(cell))))));
             if (grid.Count == 0) return null;
             var properties = Xml.Child(element, "tblPr");
             var preferred = Xml.Child(properties, "tblW");
@@ -458,7 +639,7 @@ namespace TrackpadForceClick
                 var row = new TableRow();
                 var current = new TableCell[grid.Count];
                 int column = 0;
-                foreach (XmlElement source in Xml.Children(inputRow, "tc"))
+                foreach (XmlElement source in TableItems(inputRow, "tc"))
                 {
                     if (--remainingCells < 0 || column >= grid.Count) { Partial = true; break; }
                     int span = Math.Min(grid.Count - column, ColumnSpan(source));
@@ -481,8 +662,19 @@ namespace TrackpadForceClick
                         cell.BorderThickness = new Thickness(column == 0 ? .75 : 0, rows.Rows.Count == 0 ? .75 : 0, .75, .75);
                     }
                     double cellWidth = Math.Max(20, grid.Skip(column).Take(span).Sum() * fit / total - 10);
-                    foreach (XmlElement block in Xml.Children(source))
-                        AddBlock(cell.Blocks, block, cellWidth, depth + 1);
+                    var outer = source.ParentNode.ParentNode as XmlElement;
+                    var control = outer != null && outer.LocalName == "sdt" ? WordPreviewForms.Content(outer) : null;
+                    if (control == null)
+                    {
+                        foreach (XmlElement block in Xml.Children(source))
+                            AddBlock(cell.Blocks, block, cellWidth, depth + 1);
+                    }
+                    else
+                    {
+                        var paragraph = new Paragraph();
+                        WriteControl(paragraph.Inlines,control,new LetterStyle());
+                        cell.Blocks.Add(paragraph);
+                    }
                     if (cell.Blocks.Count == 0) cell.Blocks.Add(new Paragraph { Margin = new Thickness(0) });
                     if (merge != null && Xml.Attribute(merge, "val") == "restart") current[column] = cell;
                     row.Cells.Add(cell);
@@ -533,6 +725,7 @@ namespace TrackpadForceClick
             {
                 using (var bytes = artwork.ReadBytes(entry, 5 * 1024 * 1024, token))
                 {
+                    if (!PreviewRaster.Embedded(bytes)) return null;
                     var decoder = BitmapDecoder.Create(bytes, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
                     if (decoder.Frames.Count == 0) return null;
                     var frame = decoder.Frames[0];

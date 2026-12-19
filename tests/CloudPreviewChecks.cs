@@ -27,7 +27,7 @@ namespace TrackpadForceClick
             // This path does not exist. The metadata presenter must be able to work with the snapshot alone.
             var details = LocalPreviewContent.ReadCloudDetails(executable + ".missing.pptx", snapshot, CancellationToken.None);
             Check(details.Kind == LocalPreviewKind.Details && details.Issue == LocalPreviewIssue.CloudOnly &&
-                details.Icon != null && !details.OfferPeek && details.PageImage == null, "cloud-only details do not need a readable file");
+                details.Icon != null && !PeekFallback.AllowsContent(details.Issue) && details.PageImage == null, "cloud-only details do not need a readable file");
             Check(details.Details.Any(row => row.Key == "大小" && row.Value == LocalPreviewContent.FormatSize(16384)) &&
                 details.Details.Any(row => row.Key == "修改日期" && row.Value == snapshot.LastWriteTime.ToString("yyyy/MM/dd HH:mm:ss")),
                 "file size and modification time come from the metadata snapshot");

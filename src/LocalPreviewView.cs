@@ -38,7 +38,7 @@ namespace TrackpadForceClick
         internal LocalPreviewView(string initialTitle, Action<int> pageRequested)
         {
             this.pageRequested = pageRequested;
-            Root = new Grid { Background = SystemColors.WindowBrush, UseLayoutRounding = true };
+            Root = new Grid { Background = PreviewTheme.Body, UseLayoutRounding = true };
             Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Root.RowDefinitions.Add(new RowDefinition());
             Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -47,13 +47,13 @@ namespace TrackpadForceClick
                 Text = initialTitle ?? string.Empty,
                 FontSize = 14,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = SystemColors.WindowTextBrush,
+                Foreground = PreviewTheme.Text,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
             };
             var header = new Border {
-                Background = SystemColors.ControlBrush,
-                BorderBrush = SystemColors.ControlLightBrush,
+                Background = PreviewTheme.Header,
+                BorderBrush = PreviewTheme.Line,
                 BorderThickness = new Thickness(0, 0, 0, 1),
                 Padding = new Thickness(13, 9, 38, 9),
                 Child = title
@@ -61,7 +61,7 @@ namespace TrackpadForceClick
             body = new Border { Child = Message("正在加载预览…") };
             footer = new TextBlock {
                 Name = "PreviewFooter",
-                Foreground = SystemColors.WindowTextBrush,
+                Foreground = PreviewTheme.Text,
                 FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextWrapping = TextWrapping.Wrap
@@ -72,8 +72,8 @@ namespace TrackpadForceClick
             footerItems.Children.Add(peekButton);
             footerItems.Children.Add(footer);
             footerPanel = new Border {
-                Background = SystemColors.ControlBrush,
-                BorderBrush = SystemColors.ControlLightBrush,
+                Background = PreviewTheme.Header,
+                BorderBrush = PreviewTheme.Line,
                 BorderThickness = new Thickness(0, 1, 0, 0),
                 Padding = new Thickness(12, 7, 12, 7),
                 Child = footerItems,
@@ -142,6 +142,7 @@ namespace TrackpadForceClick
                 DisplayFooter(message);
                 return;
             }
+            previewSlide = null;
             ResetWordPage();
             body.Child = Message(message);
             DisplayFooter(null);
@@ -176,13 +177,14 @@ namespace TrackpadForceClick
         {
             var button = new Button { Name = "OpenInPeekButton", Padding = new Thickness(7, 3, 7, 3),
                 Margin = new Thickness(8, 0, 0, 0), Visibility = Visibility.Collapsed };
+            PreviewTheme.StyleButton(button);
             button.Click += delegate { onClick(); };
             return button;
         }
 
         internal static void ConfigurePeekButton(Button button, bool visible, string label, bool enabled, string tip)
         {
-            button.Content = !enabled && visible ? "正在打开 Peek…" : (label ?? "用原版 Peek 预览");
+            button.Content = !enabled && visible ? "正在打开 Peek…" : (label ?? "用 PowerToys Peek 预览");
             button.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             button.IsEnabled = enabled;
             button.ToolTip = tip;
@@ -207,7 +209,7 @@ namespace TrackpadForceClick
             return new TextBlock {
                 Text = text,
                 Margin = new Thickness(20),
-                Foreground = SystemColors.WindowTextBrush,
+                Foreground = PreviewTheme.Text,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextWrapping = TextWrapping.Wrap
@@ -250,13 +252,13 @@ namespace TrackpadForceClick
                 rows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 var label = new TextBlock {
                     Text = entry.Key,
-                    Foreground = SystemColors.WindowTextBrush,
+                    Foreground = PreviewTheme.Text,
                     FontWeight = FontWeights.SemiBold,
                     Margin = new Thickness(0, 4, 14, 4)
                 };
                 var value = new TextBlock {
                     Text = entry.Value,
-                    Foreground = SystemColors.WindowTextBrush,
+                    Foreground = PreviewTheme.Text,
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 4, 0, 4)
                 };
@@ -342,7 +344,11 @@ namespace TrackpadForceClick
                 case LocalPreviewIssue.DwgTooLarge:
                 case LocalPreviewIssue.DwgRenderFailed:
                 case LocalPreviewIssue.DwgRenderTimeout:
+                case LocalPreviewIssue.DwgRenderRestricted:
+                case LocalPreviewIssue.DwgRuntimeMissing:
                     label = issue == LocalPreviewIssue.DwgTooLarge ? "图纸超过 128 MiB" :
+                        issue == LocalPreviewIssue.DwgRenderRestricted ? "普通权限无法读取图纸" :
+                        issue == LocalPreviewIssue.DwgRuntimeMissing ? "CAD 组件缺失或校验失败" :
                         issue == LocalPreviewIssue.DwgRenderTimeout ? "DWG 高清预览超时" : "无法生成 DWG 高清预览";
                     background = Color.FromRgb(231, 238, 248);
                     foreground = Color.FromRgb(39, 64, 105);
@@ -409,8 +415,8 @@ namespace TrackpadForceClick
                 TextWrapping = TextWrapping.NoWrap,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Background = SystemColors.WindowBrush,
-                Foreground = SystemColors.WindowTextBrush,
+                Background = PreviewTheme.Body,
+                Foreground = PreviewTheme.Text,
                 BorderThickness = new Thickness(0),
                 Padding = new Thickness(12, 8, 12, 8)
             };
@@ -431,8 +437,8 @@ namespace TrackpadForceClick
             var tree = new TreeView {
                 ItemsSource = WrapEntries(entries),
                 ItemTemplate = template,
-                Background = SystemColors.WindowBrush,
-                Foreground = SystemColors.WindowTextBrush,
+                Background = PreviewTheme.Body,
+                Foreground = PreviewTheme.Text,
                 BorderThickness = new Thickness(0),
                 Padding = new Thickness(8, 6, 8, 6)
             };
@@ -454,10 +460,16 @@ namespace TrackpadForceClick
                     CanUserAddRows = false, CanUserDeleteRows = false, CanUserSortColumns = false,
                     CanUserReorderColumns = false, EnableRowVirtualization = true, EnableColumnVirtualization = true,
                     HeadersVisibility = DataGridHeadersVisibility.Column, SelectionUnit = DataGridSelectionUnit.CellOrRowHeader,
-                    Background = SystemColors.WindowBrush, Foreground = SystemColors.WindowTextBrush,
-                    RowBackground = SystemColors.WindowBrush, AlternatingRowBackground = SystemColors.ControlBrush,
+                    Background = PreviewTheme.Body, Foreground = PreviewTheme.Text,
+                    RowBackground = PreviewTheme.Body, AlternatingRowBackground = PreviewTheme.Header,
                     BorderThickness = new Thickness(0)
                 };
+                var headerStyle=new Style(typeof(System.Windows.Controls.Primitives.DataGridColumnHeader));
+                headerStyle.Setters.Add(new Setter(Control.ForegroundProperty,
+                    new DynamicResourceExtension(SystemColors.ControlTextBrushKey)));
+                headerStyle.Setters.Add(new Setter(Control.BackgroundProperty,
+                    new DynamicResourceExtension(SystemColors.ControlBrushKey)));
+                table.ColumnHeaderStyle=headerStyle;
                 int count = content.Table.Max(row => row.Length);
                 for (int i = 0; i < count; i++)
                     table.Columns.Add(new DataGridTextColumn {
@@ -491,7 +503,7 @@ namespace TrackpadForceClick
             private string text;
             internal readonly ScrollViewer Root = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = true,
-                Background = SystemColors.ControlBrush };
+                Background = PreviewTheme.Header };
 
             internal WordPage(bool richDocument)
             {
@@ -539,19 +551,19 @@ namespace TrackpadForceClick
 
         private sealed class PowerPointPage
         {
-            private readonly Border canvas = new Border { Background = SystemColors.ControlLightBrush, Padding = new Thickness(12) };
+            private readonly Border canvas = new Border { Background = PreviewTheme.Line, Padding = new Thickness(12) };
             private readonly Image image = new Image {
                 Name = "PowerPointSlideArtwork", Stretch = Stretch.Uniform,
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
             };
             private readonly Border notesPanel = new Border {
-                BorderBrush = SystemColors.ControlLightBrush, BorderThickness = new Thickness(0, 1, 0, 0),
+                BorderBrush = PreviewTheme.Line, BorderThickness = new Thickness(0, 1, 0, 0),
                 Padding = new Thickness(14, 7, 14, 7), Visibility = Visibility.Collapsed, MaxHeight = 174
             };
             private readonly TextBox notes = new TextBox {
                 Name = "PowerPointSpeakerNotes", IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto, BorderThickness = new Thickness(0),
-                Background = SystemColors.WindowBrush, Foreground = SystemColors.WindowTextBrush, Padding = new Thickness(0)
+                Background = PreviewTheme.Body, Foreground = PreviewTheme.Text, Padding = new Thickness(0)
             };
             private string fallback;
             internal readonly Grid Root = new Grid { Name = "PowerPointPage" };
@@ -564,7 +576,7 @@ namespace TrackpadForceClick
                 Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 Root.Children.Add(canvas);
                 var label = new TextBlock {
-                    Text = "演讲者备注", FontWeight = FontWeights.SemiBold, Foreground = SystemColors.WindowTextBrush,
+                    Text = "演讲者备注", FontWeight = FontWeights.SemiBold, Foreground = PreviewTheme.Text,
                     Margin = new Thickness(0, 0, 0, 4)
                 };
                 var panel = new DockPanel();
@@ -680,7 +692,7 @@ namespace TrackpadForceClick
             pageViewport = new Border();
             if (diagram)
             {
-                pageViewport.Background = SystemColors.ControlLightBrush;
+                pageViewport.Background = PreviewTheme.Line;
                 pageViewport.Padding = new Thickness(12);
                 pageViewport.Child = pageImage;
             }
@@ -689,7 +701,7 @@ namespace TrackpadForceClick
                 pageScroll = new ScrollViewer {
                     Content = pageImage,
                     Padding = new Thickness(5),
-                    Background = SystemColors.ControlLightBrush,
+                    Background = PreviewTheme.Line,
                     VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                     HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
                 };
@@ -701,6 +713,8 @@ namespace TrackpadForceClick
             }
             previousPage = new Button { Content = "上一页", Padding = new Thickness(7, 3, 7, 3) };
             nextPage = new Button { Content = "下一页", Padding = new Thickness(7, 3, 7, 3) };
+            PreviewTheme.StyleButton(previousPage);
+            PreviewTheme.StyleButton(nextPage);
             AutomationProperties.SetName(previousPage, "上一页");
             AutomationProperties.SetName(nextPage, "下一页");
             previousPage.Click += delegate { RequestPage(pageIndex - 1); };
@@ -709,7 +723,7 @@ namespace TrackpadForceClick
                 Name = "PreviewPageNumber",
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(9, 0, 9, 0),
-                Foreground = SystemColors.WindowTextBrush,
+                Foreground = PreviewTheme.Text,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             var navigation = new StackPanel {
@@ -720,7 +734,7 @@ namespace TrackpadForceClick
             navigation.Children.Add(previousPage);
             navigation.Children.Add(pageNumber);
             navigation.Children.Add(nextPage);
-            var toolbar = pageToolbar = new Border { Background = SystemColors.ControlBrush, Child = navigation };
+            var toolbar = pageToolbar = new Border { Background = PreviewTheme.Header, Child = navigation };
             toolbar.SizeChanged += delegate {
                 if (pageNumber != null)
                     pageNumber.MaxWidth = Math.Max(48, toolbar.ActualWidth - previousPage.ActualWidth - nextPage.ActualWidth - 22);

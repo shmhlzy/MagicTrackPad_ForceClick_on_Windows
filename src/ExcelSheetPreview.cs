@@ -9,11 +9,23 @@ using Xml = TrackpadForceClick.OfficePreviewXml;
 
 namespace TrackpadForceClick
 {
+    internal sealed class ExcelTextSpan
+    {
+        internal int Start, Length;
+        internal string Family;
+        internal Color? Ink;
+        internal double Size;
+        internal bool? Bold, Italic;
+        internal bool Underline, Strike;
+    }
+
     internal sealed class ExcelPreviewCell
     {
         internal string Value;
         internal int SharedIndex = -1, Style;
         internal bool Number;
+        internal bool? Checked;
+        internal List<ExcelTextSpan> Rich;
     }
 
     internal sealed class ExcelPreviewRange
@@ -25,6 +37,8 @@ namespace TrackpadForceClick
     {
         internal const int RowLimit = 60, ColumnLimit = 12;
         internal int FirstRow;
+        internal readonly ExcelControls Controls = new ExcelControls();
+        internal readonly OfficeFonts Fonts = new OfficeFonts();
         internal double DefaultColumn = 8.43, DefaultRow = 15;
         internal bool GridLines = true;
         internal readonly double?[] Columns = new double?[ColumnLimit], Rows = new double?[RowLimit];
@@ -78,7 +92,7 @@ namespace TrackpadForceClick
 
         private static bool IsOn(string value) { return value == "1" || value == "true"; }
 
-        private static bool TryAddress(string text, out int row, out int col)
+        internal static bool TryAddress(string text, out int row, out int col)
         {
             row = col = 0;
             int index = 0;
@@ -138,7 +152,7 @@ namespace TrackpadForceClick
             int rowCount = values.Length, colCount = values[0].Length;
             double digit = 0;
             var normal = styles.At(0).Font;
-            var typeface = new Typeface(Xml.Font(normal.Name), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+            var typeface = new Typeface(layout.Fonts.Family(normal.Name), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
             for (int i = 0; i < 10; i++)
                 digit = Math.Max(digit, new FormattedText(i.ToString(CultureInfo.InvariantCulture), CultureInfo.CurrentCulture,
                     FlowDirection.LeftToRight, typeface, normal.Size, Brushes.Black, 1).Width);
@@ -200,9 +214,11 @@ namespace TrackpadForceClick
                         if (box.Width < 1 || box.Height < 1) continue;
                         ExcelPreviewCell cell = rows[row] == null ? null : rows[row][col];
                         var style = styles.At(cell == null ? layout.ColumnStyles[col] : cell.Style);
-                        PaintCell(draw, box, values[row][col], cell != null && cell.Number, style, layout.GridLines ? grid : null, fonts);
+                        PaintCell(draw, box, values[row][col], cell, style, layout.GridLines ? grid : null, fonts,
+                            layout.Fonts,layout.Controls.HasList(row + layout.FirstRow,col));
                     }
                 }
+                layout.Controls.Draw(draw,x,y,layout.FirstRow,values,layout.Fonts);
             }
             sheet.Freeze();
             var image = new DrawingImage(sheet);
@@ -227,8 +243,8 @@ namespace TrackpadForceClick
             draw.Pop();
         }
 
-        private static void PaintCell(DrawingContext draw, Rect box, string value, bool numeric, ExcelPreviewStyle style,
-            Pen grid, Dictionary<ExcelPreviewFont, Typeface> fonts)
+        private static void PaintCell(DrawingContext draw, Rect box, string value, ExcelPreviewCell cell, ExcelPreviewStyle style,
+            Pen grid, Dictionary<ExcelPreviewFont, Typeface> fonts, OfficeFonts families, bool dropdown)
         {
             if (style.Fill.HasValue) draw.DrawRectangle(Xml.Brush(style.Fill.Value), null, box);
             if (grid != null && !style.Fill.HasValue)
@@ -243,12 +259,29 @@ namespace TrackpadForceClick
                 PaintEdge(draw, style.Borders[2], box.TopRight, box.BottomRight);
                 PaintEdge(draw, style.Borders[3], box.BottomLeft, box.BottomRight);
             }
+            bool numeric = cell != null && cell.Number;
+            if (style.UnsupportedControl) families.UnknownControl = true;
+            if (style.CheckBox && cell != null && cell.Checked.HasValue)
+            {
+                ExcelControls.DrawCheck(draw,box,cell.Checked.Value ? 1 : 0);
+                return;
+            }
+            if (style.CheckBox)
+            {
+                families.UnknownControl = true;
+                if (string.IsNullOrEmpty(value))
+                {
+                    ExcelControls.DrawCheck(draw,box,-1);
+                    return;
+                }
+            }
+            if (dropdown && box.Width > 15) box.Width -= ExcelControls.DrawArrow(draw,box);
             if (string.IsNullOrEmpty(value)) return;
             var font = style.Font;
             Typeface face;
             if (!fonts.TryGetValue(font, out face))
             {
-                face = new Typeface(Xml.Font(font.Name), font.Italic ? FontStyles.Italic : FontStyles.Normal,
+                face = new Typeface(families.Family(font.Name), font.Italic ? FontStyles.Italic : FontStyles.Normal,
                     font.Bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal);
                 fonts[font] = face;
             }
@@ -268,6 +301,21 @@ namespace TrackpadForceClick
                 if (font.Underline) foreach (TextDecoration mark in TextDecorations.Underline) marks.Add(mark);
                 if (font.Strike) foreach (TextDecoration mark in TextDecorations.Strikethrough) marks.Add(mark);
                 text.SetTextDecorations(marks);
+            }
+            if (cell != null && cell.Rich != null)
+            {
+                foreach (var span in cell.Rich)
+                {
+                    int start = span.Start, length = Math.Min(span.Length,value.Length-start);
+                    if (length <= 0) continue;
+                    if (!string.IsNullOrEmpty(span.Family)) text.SetFontFamily(families.Family(span.Family),start,length);
+                    if (span.Size > 0) text.SetFontSize(span.Size,start,length);
+                    if (span.Ink.HasValue) text.SetForegroundBrush(Xml.Brush(span.Ink.Value),start,length);
+                    if (span.Bold.HasValue) text.SetFontWeight(span.Bold.Value ? FontWeights.Bold : FontWeights.Normal,start,length);
+                    if (span.Italic.HasValue) text.SetFontStyle(span.Italic.Value ? FontStyles.Italic : FontStyles.Normal,start,length);
+                    if (span.Underline) text.SetTextDecorations(TextDecorations.Underline,start,length);
+                    if (span.Strike) text.SetTextDecorations(TextDecorations.Strikethrough,start,length);
+                }
             }
             double free = Math.Max(0, box.Height - text.Height - 2);
             double top = style.Vertical == "top" ? 1 : style.Vertical == "center" ? free / 2 + 1 : free + 1;

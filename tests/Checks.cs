@@ -291,6 +291,35 @@ namespace TrackpadForceClick
         [STAThread]
         private static int Main(string[] args)
         {
+            TrackpadForceClick.StandalonePreview.RememberImage();
+            if (args.Length == 1 && args[0].EndsWith(".waitfixture", StringComparison.Ordinal) &&
+                System.IO.Path.GetFileName(args[0]).StartsWith("PreviewSync-test-", StringComparison.Ordinal))
+            { System.Threading.Thread.Sleep(12000); return 0; }
+            if (args.Length == 1 && args[0] == "--sync-preview")
+            {
+                try
+                {
+                    TrackpadForceClick.LocalPreviewChecks.FallbackRules();
+                    TrackpadForceClick.OfficeFormChecks.Run();
+                    TrackpadForceClick.PreviewSyncChecks.Run();
+                    TrackpadForceClick.PreviewSyncChecks.Metafile();
+                    return 0;
+                }
+                catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+            }
+            if (args.Length == 1 && (args[0] == "--peek-buttons" || args[0] == "--peek-handoff" || args[0] == "--peek-installed"))
+            {
+                try
+                {
+                    System.Windows.Forms.Application.EnableVisualStyles();
+                    if (args[0] == "--peek-buttons") TrackpadForceClick.LocalPreviewChecks.PeekMatrix();
+                    else TrackpadForceClick.LocalPreviewChecks.HandoffSmoke(args[0] == "--peek-installed");
+                    return 0;
+                }
+                catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+            }
+            if (TrackpadForceClick.DesktopPreviewWorker.RunIfRequested(args) ||
+                TrackpadForceClick.MetafilePreviewWorker.RunIfRequested(args)) return Environment.ExitCode;
             if (LocalPreviewPdf.RunWorkerIfRequested(args)) return Environment.ExitCode;
             if (LocalPreviewDwg.RunWorkerIfRequested(args)) return Environment.ExitCode;
             if (PeekWindowMask.RunGuardIfRequested(args)) return 0;

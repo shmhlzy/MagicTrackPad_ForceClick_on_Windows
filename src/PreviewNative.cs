@@ -115,6 +115,6 @@ namespace TrackpadForceClick
         [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
         [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd,StringBuilder text,int capacity);
         internal static bool OwnedBy(IntPtr hwnd,int processId) { uint pid; return GetWindowThreadProcessId(hwnd,out pid) != 0 && pid == processId; }
-        internal static string ClassName(IntPtr hwnd) { var s = new StringBuilder(96); GetClassName(hwnd,s,s.Capacity); return s.ToString(); }
+        internal static string ClassName(IntPtr hwnd) { var s = new StringBuilder(257); GetClassName(hwnd,s,s.Capacity); return s.ToString(); }
     }
 }

@@ -115,7 +115,7 @@ namespace TrackpadForceClick
         {
             session = null;
             reason = null;
-            if (target == null || string.IsNullOrEmpty(peekExe) ||
+            if (!StandalonePreview.CanUsePeek || target == null || string.IsNullOrEmpty(peekExe) ||
                 (string.IsNullOrEmpty(expectedPath) && (target.ResolvedItem == null || !target.ResolvedItem.NativeOnly)))
                 return WarmResult.Unavailable;
             // Peek's hotkey deliberately rejects focused editors. An unchanged
@@ -293,7 +293,7 @@ namespace TrackpadForceClick
             {
                 manager = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("AA509086-5CA9-4C25-8F95-589D3C07B48A")));
                 bool here;
-                return ((IVirtualDesktopManager)manager).IsWindowOnCurrentVirtualDesktop(hwnd,out here) == 0 && !here;
+                return manager != null && ((IVirtualDesktopManager)manager).IsWindowOnCurrentVirtualDesktop(hwnd,out here) == 0 && !here;
             }
             catch (COMException) { return false; }
             catch (InvalidCastException) { return false; }
@@ -600,7 +600,7 @@ namespace TrackpadForceClick
                         bool keep = false;
                         try
                         {
-                            var image = new StringBuilder(1024);
+                            var image = new StringBuilder(32768);
                             int length = image.Capacity;
                             if (handle.IsInvalid || WaitForSingleObject(handle, 0) != 258 ||
                                 !QueryFullProcessImageName(handle, 0, image, ref length) ||
@@ -661,9 +661,14 @@ namespace TrackpadForceClick
                 {
                     if (!GetTokenInformation(token, 25, data, bytes, out bytes)) return false;
                     IntPtr sid = Marshal.ReadIntPtr(data);
-                    byte count = Marshal.ReadByte(GetSidSubAuthorityCount(sid));
+                    if (sid == IntPtr.Zero) return false;
+                    IntPtr countPointer = GetSidSubAuthorityCount(sid);
+                    if (countPointer == IntPtr.Zero) return false;
+                    byte count = Marshal.ReadByte(countPointer);
                     if (count == 0) return false;
-                    level = Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)(count - 1)));
+                    IntPtr sub = GetSidSubAuthority(sid,(uint)(count-1));
+                    if (sub == IntPtr.Zero) return false;
+                    level = Marshal.ReadInt32(sub);
                     return true;
                 }
                 finally { Marshal.FreeHGlobal(data); }

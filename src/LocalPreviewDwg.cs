@@ -28,12 +28,28 @@ namespace TrackpadForceClick
         private const int Signature = 0x31475744, LongEdge = 1800, ShortEdge = 1200;
         internal const long MaxBytes = 128L * 1024 * 1024;
         private const int LocalTimeoutMs = 20000, FooterByteLimit = 512;
+        private const int WorkerMemoryMiB=2048;
+        private const string JobArgument="--wait-for-job";
 
         internal static DwgRaster Read(string path, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
+            if (!CanRender) return Failure(LocalPreviewIssue.DwgRenderRestricted);
+            using (var runtime=new PreviewPins())
+            {
+                var missing = CheckRuntime(runtime);
+                if (missing != null) return missing;
+                return ReadWorker(path,token);
+            }
+        }
+
+        internal static bool CanRender { get { return StandalonePreview.CanDrawDwg; } }
+
+        private static DwgRaster ReadWorker(string path, CancellationToken token)
+        {
             var start = new ProcessStartInfo(Assembly.GetEntryAssembly().Location) {
-                Arguments = WorkerArgument + " " + Preview.QuoteItemPath(path),
+                Arguments = WorkerArgument + " " + Preview.QuoteItemPath(path) + " " + JobArgument,
+                WorkingDirectory = Environment.SystemDirectory, RedirectStandardInput = true,
                 UseShellExecute = false, RedirectStandardOutput = true,
                 CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden
             };
@@ -41,12 +57,16 @@ namespace TrackpadForceClick
             using (var worker = Process.Start(start))
             {
                 if (worker == null) return Failure(LocalPreviewIssue.DwgRenderFailed);
+                // The child waits on stdin, so untrusted DWG data is not parsed before the job is active.
+                using (var job=StartLimitedJob(worker))
                 using (PreviewNetwork.WatchProcess(worker))
                 using (deadline.Token.Register(delegate { Stop(worker); }))
                 {
                     deadline.CancelAfter(PreviewNetwork.IsReading ? 60000 : LocalTimeoutMs);
                     try
                     {
+                        worker.StandardInput.BaseStream.WriteByte(1);
+                        worker.StandardInput.Close();
                         DwgRaster raster;
                         using (var input = new BinaryReader(worker.StandardOutput.BaseStream))
                             raster = ReadResult(input);
@@ -73,21 +93,38 @@ namespace TrackpadForceClick
             }
         }
 
+        private static IDisposable StartLimitedJob(Process worker)
+        {
+            try { return PreviewJob.Attach(worker,WorkerMemoryMiB,true); }
+            catch { Stop(worker); throw; }
+        }
+
         internal static bool RunWorkerIfRequested(string[] args)
         {
             if (args.Length == 0 || args[0] != WorkerArgument) return false;
-            if (args.Length != 2) return true;
+            bool waitForJob=args.Length==3 && args[2]==JobArgument;
+            if (args.Length != 2 && !waitForJob) return true;
             var raster = Failure(LocalPreviewIssue.DwgRenderFailed);
-            try { Render(args[1], raster); }
+            try
+            {
+                if (!CanRender) raster.Issue = LocalPreviewIssue.DwgRenderRestricted;
+                else
+                {
+                    if(waitForJob && Console.OpenStandardInput().ReadByte()!=1)return true;
+                    using(var self=Process.GetCurrentProcess())
+                    using(var ownJob=waitForJob ? null : PreviewJob.Attach(self,WorkerMemoryMiB,false))
+                    using(var runtime=new PreviewPins())
+                    {
+                        var missing = CheckRuntime(runtime);
+                        if (missing != null) raster = missing;
+                        else Render(args[1], raster);
+                    }
+                }
+            }
             catch (Exception ex)
             {
                 Debug.WriteLine(ex);
-                if (PreviewNetwork.IsRemote(args[1]))
-                {
-                    var issue = PreviewNetwork.Issue(ex);
-                    if (issue == LocalPreviewIssue.NetworkUnavailable || issue == LocalPreviewIssue.NetworkTimeout)
-                        raster.Issue = issue;
-                }
+                raster.Issue = WorkerFailure(ex, PreviewNetwork.IsRemote(args[1]));
             }
             try
             {
@@ -96,6 +133,31 @@ namespace TrackpadForceClick
             }
             catch (IOException) { }
             return true;
+        }
+
+        internal static LocalPreviewIssue WorkerFailure(Exception error, bool remote)
+        {
+            if (!remote) return LocalPreviewIssue.DwgRenderFailed;
+            var issue = PreviewNetwork.Issue(error);
+            if (issue == LocalPreviewIssue.NetworkUnavailable || issue == LocalPreviewIssue.NetworkTimeout) return issue;
+
+            // An ordinary parser error has no Win32 file I/O status.
+            bool fileError = error is UnauthorizedAccessException || error is LocalPreviewReadException ||
+                (error is IOException && ((uint)error.HResult >> 16) == 0x8007);
+            return fileError && issue == LocalPreviewIssue.NetworkUnreadable ? issue : LocalPreviewIssue.DwgRenderFailed;
+        }
+
+        internal static DwgRaster CheckRuntime()
+        {
+            using(var pins=new PreviewPins())return CheckRuntime(pins);
+        }
+
+        private static DwgRaster CheckRuntime(PreviewPins pins)
+        {
+            string name=StandalonePreview.InvalidCadLibrary(StandalonePreview.Root,pins);
+            return name==null ? null : new DwgRaster {
+                Issue=LocalPreviewIssue.DwgRuntimeMissing, Footer="CAD 组件缺失或校验失败 "+name+"，请重新解压完整的便携包"
+            };
         }
 
         // Run the CAD parser only in the disposable worker process.
@@ -149,6 +211,7 @@ namespace TrackpadForceClick
         {
             if (input.ReadInt32() != Signature) throw new InvalidDataException("DWG 预览响应无效");
             var result = Failure((LocalPreviewIssue)input.ReadByte());
+            if (!Enum.IsDefined(typeof(LocalPreviewIssue), result.Issue)) throw new InvalidDataException("无效的 CAD 状态");
             result.Partial = input.ReadBoolean();
             int footerLength = input.ReadUInt16();
             if (footerLength > FooterByteLimit) throw new InvalidDataException("DWG 版面信息超出限制");

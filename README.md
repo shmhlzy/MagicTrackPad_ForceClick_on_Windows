@@ -1,12 +1,30 @@
-# TrackpadForceClick 2.6.4
+# TrackpadForceClick 2.6.5
 
 在 Windows 11 上，用 Apple 妙控板按一下选中文件，再往下按一点，就能预览。
 
 假如一个文件夹里有十几份名字差不多的 PDF，你可以按住一份看看首页，松手关掉，再按下一份。找到要的那份，再双击打开。
 
-**[下载 TrackpadForceClick 2.6.4 便携版（Windows x64）](https://github.com/shmhlzy/MagicTrackPad_ForceClick_on_Windows/releases/download/v2.6.4/TrackpadForceClick-2.6.4-Windows-x64-Portable.zip)** · [查看版本说明](https://github.com/shmhlzy/MagicTrackPad_ForceClick_on_Windows/releases/tag/v2.6.4)
+**[下载 TrackpadForceClick 2.6.5 便携版（Windows x64）](https://github.com/shmhlzy/MagicTrackPad_ForceClick_on_Windows/releases/download/v2.6.5/TrackpadForceClick-2.6.5-Windows-x64-Portable.zip)** · [查看版本说明](https://github.com/shmhlzy/MagicTrackPad_ForceClick_on_Windows/releases/tag/v2.6.5)
 
 [升级、移动和卸载](#cleanup) · [手动清理旧版启动项和授权](#manual-cleanup)
+
+## 2.6.5 更新了什么？
+
+这个独立版同步了 [UnifiedPeek 0.5.5](https://github.com/shmhlzy/UnifiedPeek/releases/tag/v0.5.5) 的文件预览。按一下选中、继续深按预览的操作没变，压力阈值、两段反馈和驱动设置也沿用原来的配置。
+
+- **Office 文档**　改进 Wingdings 系列符号、复选框、下拉选项和项目符号的显示。本机缺字时，部分 Word 和 PowerPoint 文件可以使用文档内嵌字体，不会把字体装进系统。复杂表单仍可能简化。
+- **大文件和图纸**　修复了 PowerPoint 细长图片的缩放问题，限制图片缓存和旧版 Excel 的重复读取。DWG 高清重绘会先核对组件。Visio 扩展图元交给单独的普通权限进程处理，失败时尽量保留已有的图片或文字。
+- **日常操作**　减少预览展开、收起时的拖慢和抖动。改进网络文件、压缩包目录、搜索结果和文件选择框的等待与取消。遇到同名项目或列表变化时，无法核实目标就放弃这次预览。
+
+### 怎么切换到 PowerToys Peek？
+
+在「两段压感与预览」里勾选「松手后保留预览」，深按文件再松手。在资源管理器或桌面里，等内容加载完成，符合条件的窗口右下角会出现「用 PowerToys Peek 预览」。需要安装 PowerToys 并启用 Peek。
+
+普通图片、文档、音视频、压缩包、没有扩展名的文件和文件夹都可以尝试。点击后会再次核对原来的目标。确认 Peek 显示了该项，内置窗口才会收起。打开失败或约 8 秒仍未确认，可以在原窗口重试。
+
+只显示文件属性时也可以保留这个窗口。仅当普通属性窗口创建失败且来源和文件状态都能核实时，程序才尝试自动打开 Peek。系统文件选择框、Everything 搜索结果、虚拟项目、未完整下载的云文件，以及已知加密、损坏、超限或读取出错的项目，都不会交给 Peek。
+
+**权限说明**　仍支持普通启动和管理员启动。管理员模式只查找 Program Files 下的 Peek，再由普通权限助手打开。随包 7-Zip 仍需通过原有的受保护副本检查。
 
 ## 第一次用，先看这里
 
@@ -15,7 +33,7 @@
 | 需要装什么 | 有什么用 |
 | --- | --- |
 | [MagicTrackpad2ForWindows v2.3](https://github.com/vitoplantamura/MagicTrackpad2ForWindows/releases/tag/v2.3) | 由 [vitoplantamura](https://github.com/vitoplantamura/MagicTrackpad2ForWindows) 维护的**第三方开源驱动**，负责让 Windows 读取妙控板的压力数据、控制振动。需要另行安装。 |
-| TrackpadForceClick 2.6.4 | 本仓库提供的应用，负责识别第二段按压、调节手感和预览文件。下载上面的便携版即可。 |
+| TrackpadForceClick 2.6.5 | 本仓库提供的应用，负责识别第二段按压、调节手感和预览文件。下载上面的便携版即可。 |
 
 1. **安装驱动。** 按上表中驱动发布页的说明操作。已经装好该驱动的用户可以跳过这一步。
 2. **运行应用。** 把便携版 ZIP 完整解压到一个文件夹，双击 `TrackpadForceClick.exe`。旁边的 DLL 和 `tools` 文件夹要一起保留。
@@ -45,7 +63,7 @@
 | ZIP、7z、RAR、TAR | 展开目录树，查看压缩包里的文件和大小。 |
 | 文件夹及其他文件 | 查看缩略图、类型、大小、修改时间等信息。 |
 
-内置预览无需安装 Microsoft Office 或 PowerToys。复杂排版和部分 CAD 图元可能会简化或省略。安装了 [PowerToys](https://learn.microsoft.com/zh-cn/windows/powertoys/peek) 的用户，在部分预览窗口中还能选择「用原版 Peek 预览」。
+内置预览无需安装 Microsoft Office 或 PowerToys。复杂排版和部分 CAD 图元可能会简化或省略。安装了 [PowerToys](https://learn.microsoft.com/zh-cn/windows/powertoys/peek) 后，也可以从保留的窗口切换到 Peek。
 
 <details>
 <summary>为什么 CAD 图纸刚弹出来有点糊，过一会儿才变清楚？</summary>

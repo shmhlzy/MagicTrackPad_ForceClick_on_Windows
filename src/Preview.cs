@@ -212,7 +212,7 @@ namespace TrackpadForceClick
                 : DesktopItemSurface(point, hit, root, IntPtr.Zero);
             if (target == null) return null;
             target.HoverPosition = currentPosition;
-            return PreviewSession.Resolve(target, null, null, status, onOpening, beforeOpening);
+            return PreviewSession.Resolve(target, null, PeekFallback.Executable(target), status, onOpening, beforeOpening);
         }
 
         internal static bool HoverSurfaceContains(PreviewTarget target, Point point)
@@ -250,20 +250,23 @@ namespace TrackpadForceClick
             return new PreviewTarget { Foreground = foreground, Hit = hit, Point = point, Desktop = desktop };
         }
 
+        internal static string MachinePeekPath() { return FindPeekPath(true); }
+
         internal static string PeekPath()
         {
-            // A tray started with administrator privileges must not launch
-            // optional preview executables from a per-user installation.
-#if SURFACE_PEN_PEEK
-            bool machineInstallOnly = false;
-#else
-            bool machineInstallOnly = LoginStartup.IsAdministrator;
-#endif
+            if (!StandalonePreview.CanUsePeek) return null;
+            return FindPeekPath(StandalonePreview.Elevated);
+        }
+
+        private static string FindPeekPath(bool machineInstallOnly)
+        {
             var folders = machineInstallOnly ? new[] { Environment.SpecialFolder.ProgramFiles } :
                 new[] { Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolder.ProgramFiles };
             foreach (var folder in folders)
             {
-                string root = Path.Combine(Environment.GetFolderPath(folder), "PowerToys");
+                string directory = Environment.GetFolderPath(folder);
+                if (string.IsNullOrEmpty(directory)) continue;
+                string root = Path.Combine(directory, "PowerToys");
                 foreach (string dir in new[] { Path.Combine(root, "WinUI3Apps"), root })
                 {
                     string path = Path.Combine(dir, "PowerToys.Peek.UI.exe");
@@ -304,6 +307,8 @@ namespace TrackpadForceClick
 
         private static string FindCustomPeekPath()
         {
+            int session;
+            using (var current=Process.GetCurrentProcess()) session=current.SessionId;
             Process[] processes = Process.GetProcessesByName("PowerToys");
             try
             {
@@ -311,7 +316,12 @@ namespace TrackpadForceClick
                 {
                     try
                     {
-                        string path = Path.Combine(Path.GetDirectoryName(p.MainModule.FileName), "WinUI3Apps", "PowerToys.Peek.UI.exe");
+                        if (p.SessionId!=session) continue;
+                        var module=p.MainModule;
+                        if (module==null || string.IsNullOrEmpty(module.FileName)) continue;
+                        string directory=Path.GetDirectoryName(module.FileName);
+                        if (string.IsNullOrEmpty(directory)) continue;
+                        string path = Path.Combine(directory, "WinUI3Apps", "PowerToys.Peek.UI.exe");
                         if (File.Exists(path)) return path;
                     }
                     catch (System.ComponentModel.Win32Exception) { }
@@ -336,7 +346,7 @@ namespace TrackpadForceClick
             Action onOpening, Action beforeOpening = null)
         {
             if (target == null) return null;
-            return PreviewSession.Resolve(target, prepared, target.CommonPicker || target.Search != SearchSource.None ? null : PeekPath(), status, onOpening, beforeOpening);
+            return PreviewSession.Resolve(target, prepared, PeekFallback.Executable(target), status, onOpening, beforeOpening);
         }
 
         internal static PreviewSession OpenFileForTest(string absolutePath, string peekExe, Action<string> status)

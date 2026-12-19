@@ -411,6 +411,17 @@ namespace TrackpadForceClick
                 var inline = element as Inline;
                 switch (property.Code)
                 {
+                    case 0x6a09: // sprmCSymbol: font-table index followed by a symbol code
+                        var run = element as Run;
+                        int index = value & 0xffff;
+                        char symbol = (char)((uint)value >> 16);
+                        if (run != null && index < fonts.Count && !string.IsNullOrEmpty(fonts[index]) &&
+                            !char.IsControl(symbol) && !char.IsSurrogate(symbol))
+                        {
+                            run.FontFamily = X.Font(fonts[index]);
+                            run.Text = new string(symbol, run.Text.Length);
+                        }
+                        break;
                     case 0x4a30: if (depth == 0) ApplyStyle(element, value, 1); break;
                     case 0x0835: element.FontWeight = Toggle(value, element.FontWeight == FontWeights.Bold) ? FontWeights.Bold : FontWeights.Normal; break;
                     case 0x0836: element.FontStyle = Toggle(value, element.FontStyle == FontStyles.Italic) ? FontStyles.Italic : FontStyles.Normal; break;

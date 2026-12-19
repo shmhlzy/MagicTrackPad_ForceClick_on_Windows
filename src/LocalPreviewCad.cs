@@ -71,9 +71,9 @@ namespace TrackpadForceClick
                 try { thumbnail = ReadDwgThumbnail(file, limit, token, out original); }
                 catch (InvalidDataException) { } // The drawing can still be readable when its thumbnail is damaged.
             }
-            if (firstFrame != null && length <= LocalPreviewDwg.MaxBytes)
+            if (firstFrame != null && length <= LocalPreviewDwg.MaxBytes && LocalPreviewDwg.CanRender)
             {
-                const string loading = "高清缩略图加载中…";
+                const string loading = "正在绘制高清预览…";
                 firstFrame(thumbnail != null
                     ? Page(title, thumbnail, string.Format("内嵌缩略图 · {0} × {1} · {2}", original.Width, original.Height, loading))
                     : new LocalPreviewContent { Kind = LocalPreviewKind.Cad, Title = title, Text = loading, PageCount = 1 });
@@ -97,6 +97,8 @@ namespace TrackpadForceClick
             switch (issue)
             {
                 case LocalPreviewIssue.DwgTooLarge: return "图纸超过 128 MiB";
+                case LocalPreviewIssue.DwgRenderRestricted: return "普通权限无法读取图纸";
+                case LocalPreviewIssue.DwgRuntimeMissing: return "CAD 组件缺失或校验失败";
                 case LocalPreviewIssue.DwgRenderTimeout: return "高清重绘超时";
                 case LocalPreviewIssue.NetworkTimeout: return "网络读取超时";
                 case LocalPreviewIssue.NetworkUnavailable: return "网络位置不可用";
@@ -237,6 +239,7 @@ namespace TrackpadForceClick
             {
                 using (var data = new MemoryStream(bytes, false))
                 {
+                    if (!PreviewRaster.Embedded(data)) return null;
                     var decoder = BitmapDecoder.Create(data, BitmapCreateOptions.DelayCreation, BitmapCacheOption.OnDemand);
                     if (decoder.Frames.Count == 0) return null;
                     BitmapSource source = decoder.Frames[0];
@@ -302,19 +305,26 @@ namespace TrackpadForceClick
             catch (OverflowException) { return null; }
         }
 
-        private static bool CanReadMetafile(byte[] bytes)
+        internal static bool CanReadMetafile(byte[] bytes)
         {
-            if (bytes.Length < 18) return false;
+            if (bytes == null || bytes.Length < 18) return false;
             int header = BitConverter.ToUInt32(bytes, 0) == 0x9AC6CDD7 ? 22 : 0;
             if (bytes.Length - header < 18 || BitConverter.ToUInt16(bytes, header + 2) != 9) return false;
+            if (header!=0)
+            {
+                ushort check=0;
+                for (int i=0;i<20;i+=2) check ^= BitConverter.ToUInt16(bytes,i);
+                if (check!=BitConverter.ToUInt16(bytes,20)) return false;
+            }
+            int records=0;
             long end = header + 2L * BitConverter.ToUInt32(bytes, header + 6);
             if (end > bytes.Length || end < header + 24) return false;
             for (int position = header + 18; position <= end - 6;)
             {
                 long length = 2L * BitConverter.ToUInt32(bytes, position);
                 ushort function = BitConverter.ToUInt16(bytes, position + 4);
-                if (length < 6 || length > end - position || function == 0x0626) return false;
-                if (function == 0) return position + length == end;
+                if (++records > 40000 || length < 6 || length > end - position || function == 0x0626) return false;
+                if (function == 0) return length==6 && position + length == end;
                 position += (int)length;
             }
             return false;

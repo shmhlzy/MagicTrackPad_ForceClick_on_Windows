@@ -74,22 +74,38 @@ namespace TrackpadForceClick
             };
         }
 
-        internal static BitmapSource ReadEmf(byte[] data, PixelSize limit)
+        internal static bool ValidateEmf(byte[] data, out bool extended)
         {
-            if (data.Length < 88 || B.I32(data, 0) != 1 || B.I32(data, 4) < 88 ||
-                B.I32(data, 40) != 0x464D4520 || B.I32(data, 48) != data.Length) return null;
+            extended = false;
+            if (data == null || data.Length < 88 || B.I32(data, 0) != 1 || B.I32(data, 4) < 88 ||
+                B.I32(data, 40) != 0x464D4520 || B.I32(data, 48) != data.Length) return false;
             int records = B.I32(data, 52), offset = 0;
-            if (records < 2 || records > 40000) return null;
+            if (records < 2 || records > 40000) return false;
             for (int i = 0; i < records; i++)
             {
-                if (!B.Fits(data, offset, 8)) return null;
+                if (!B.Fits(data, offset, 8)) return false;
                 int type = B.I32(data, offset), size = B.I32(data, offset + 4);
                 if (size < 8 || size % 4 != 0 || !B.Fits(data, offset, size) ||
-                    type < 1 || type > 122 || type == 105 || type == 106 || type == 110 ||
-                    (type == 14) != (i == records - 1)) return null;
+                    type < 1 || type > 122 || (type==1 && i!=0) ||
+                    type == 105 || type == 106 || type == 110 ||
+                    (type == 14) != (i == records - 1)) return false;
+                if (type==70 || type==102 || type==103)
+                {
+                    extended=true;
+                    if (type==70 && (size<12 || !B.Fits(data,offset+12,B.I32(data,offset+8)) ||
+                        B.I32(data,offset+8)>size-12))return false;
+                }
                 offset += size;
             }
-            if (offset != data.Length) return null;
+            return offset == data.Length;
+        }
+
+        internal static BitmapSource ReadEmf(byte[] data, PixelSize limit, CancellationToken token)
+        {
+            bool extended;
+            if (!ValidateEmf(data,out extended)) return null;
+            token.ThrowIfCancellationRequested();
+            if (extended) return MetafilePreviewWorker.Render(data,limit,token);
             PixelSize original;
             return LocalPreviewCad.RenderMetafile(data, limit, out original);
         }
@@ -101,7 +117,7 @@ namespace TrackpadForceClick
             using (var storage = new CompoundPreviewStorage(path))
             {
                 byte[] summary = storage.Read("\u0005SummaryInformation", 8 * 1024 * 1024, token, optional: true);
-                var image = LegacyThumbnail(summary, limit);
+                var image = LegacyThumbnail(summary, limit,token);
                 if (image == null)
                     throw new LocalPreviewReadException(LocalPreviewIssue.VisioNoPreview, "旧版 Visio 文件没有可读取的预览图");
                 string extension = Path.GetExtension(path).ToLowerInvariant();
@@ -111,7 +127,7 @@ namespace TrackpadForceClick
             }
         }
 
-        private static BitmapSource LegacyThumbnail(byte[] summary, PixelSize limit)
+        private static BitmapSource LegacyThumbnail(byte[] summary, PixelSize limit,CancellationToken token)
         {
             if (!B.Fits(summary, 0, 48) || B.U16(summary, 0) != 0xfffe || B.I32(summary, 24) < 1) return null;
             int section = B.I32(summary, 44);
@@ -130,7 +146,7 @@ namespace TrackpadForceClick
                 if (size <= 8 || size > length - relative - 8) return null;
                 var bytes = new byte[size - 8];
                 Buffer.BlockCopy(summary, value + 16, bytes, 0, bytes.Length);
-                if (format == 14) return ReadEmf(bytes, limit);
+                if (format == 14) return ReadEmf(bytes, limit,token);
                 if (format == 8) return LocalPreviewCad.DecodeBitmap(LocalPreviewCad.WithBitmapHeader(bytes), limit);
                 if (format == 3 && bytes.Length > 8)
                 {

@@ -34,30 +34,37 @@ namespace TrackpadForceClick
                 string stylesPath = LocalPreviewOffice.FindTarget(links, part, null, "styles") ?? "word/styles.xml";
                 XmlDocument styles = LocalPreviewOffice.ReadOptionalMetadata(archive, stylesPath, token);
                 var theme = LocalPreviewOffice.ReadTheme(archive, part, links, token);
-                if (firstPage != null)
+                using (var fonts = new OfficeFonts())
                 {
-                    try
+                    fonts.Embedded = new OfficeEmbeddedFonts(archive,part,links,null,token);
+                    if (firstPage != null)
                     {
-                        var quick = ReadDocument(entry, false, token);
-                        var quickLayout = new WordPreviewLayout(archive, part, links, styles, theme, false, token);
-                        BitmapSource image = quickLayout.Draw(quick, pixels);
-                        if (image != null)
+                        try
                         {
-                            preliminary = WithPage(fallback, image, WordPreviewState.Preliminary);
-                            token.ThrowIfCancellationRequested();
-                            firstPage(preliminary);
+                            var quick = ReadDocument(entry, false, token);
+                            var quickLayout = new WordPreviewLayout(archive, part, links, styles, theme, false, token, fonts);
+                            BitmapSource image = quickLayout.Draw(quick, pixels);
+                            if (image != null)
+                            {
+                                preliminary = WithPage(fallback, image, WordPreviewState.Preliminary);
+                                token.ThrowIfCancellationRequested();
+                                preliminary.Summary = fonts.Summary(preliminary.Summary);
+                                firstPage(preliminary);
+                            }
                         }
+                        catch (OperationCanceledException) { throw; }
+                        catch (Exception ex) { Debug.WriteLine(ex); }
                     }
-                    catch (OperationCanceledException) { throw; }
-                    catch (Exception ex) { Debug.WriteLine(ex); }
+                    token.ThrowIfCancellationRequested();
+                    var document = ReadDocument(entry, true, token);
+                    var layout = new WordPreviewLayout(archive, part, links, styles, theme, true, token, fonts);
+                    BitmapSource page = layout.Draw(document, pixels);
+                    if (page != null)
+                        output = WithPage(fallback, page, document.Partial || layout.Partial
+                            ? WordPreviewState.Partial : WordPreviewState.Paginated);
+                    if (output != fallback) output.Summary = fonts.Summary(output.Summary);
+                    output.NeedsDesktopFont = fonts.Embedded.NeedsDesktop;
                 }
-                token.ThrowIfCancellationRequested();
-                var document = ReadDocument(entry, true, token);
-                var layout = new WordPreviewLayout(archive, part, links, styles, theme, true, token);
-                BitmapSource page = layout.Draw(document, pixels);
-                if (page != null)
-                    output = WithPage(fallback, page, document.Partial || layout.Partial
-                        ? WordPreviewState.Partial : WordPreviewState.Paginated);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) { Debug.WriteLine(ex); }
@@ -78,7 +85,7 @@ namespace TrackpadForceClick
             string summary = state == WordPreviewState.Preliminary ? "Word · 正在完善首页排版…" :
                 state == WordPreviewState.Partial ? "Word · 首页排版（部分元素简化）" : "Word · 首页排版";
             return new LocalPreviewContent {
-                Kind = original.Kind, Title = original.Title, Text = original.Text, OfferPeek = original.OfferPeek,
+                Kind = original.Kind, Title = original.Title, Text = original.Text,
                 Word = state, PageImage = image, Summary = summary
             };
         }
@@ -92,7 +99,7 @@ namespace TrackpadForceClick
             bool inspectSection = detailed && entry.Length <= 1024 * 1024;
             try
             {
-                LocalPreviewOffice.ReadPrefix(entry, token, reader => {
+                result.Partial = LocalPreviewOffice.ReadPrefix(entry, token, reader => {
                     int bodyDepth = -1;
                     while (reader.Read())
                     {

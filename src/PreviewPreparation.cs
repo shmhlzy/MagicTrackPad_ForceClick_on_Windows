@@ -19,6 +19,10 @@ namespace TrackpadForceClick
     internal static class SelectionWakeRetry
     {
         internal const int TimeoutMs = 2500;
+        internal static int Remaining(long used)
+        {
+            return used >= TimeoutMs ? 0 : TimeoutMs - (int)Math.Max(0, used);
+        }
         private static readonly int[] waits = { 18, 28, 42, 65, 90, 105 };
 
         internal static int Delay(SelectionIssue issue, int attempts, long elapsedMs)
@@ -43,8 +47,8 @@ namespace TrackpadForceClick
                 case SelectionIssue.SelectionPending: return "指针下的项目尚未成为当前选项";
                 case SelectionIssue.ItemChanged: return "指针命中项与资源管理器选项尚未一致";
                 case SelectionIssue.SearchAccessDenied: return "没有权限读取搜索窗口，请检查两个程序的运行权限是否一致";
-                case SelectionIssue.SearchPathUnavailable: return "请显示名称和路径列，旧版请启用“状态栏显示选中内容”";
-                case SelectionIssue.SearchRowChanged: return "搜索结果在按压时已变化，请重新深按";
+                case SelectionIssue.SearchPathUnavailable: return "请显示名称和路径列，旧版可先选中一项并启用“状态栏显示选中内容”";
+                case SelectionIssue.SearchRowChanged: return "搜索结果在定位时已变化，请重新预览";
                 case SelectionIssue.Editing: return "正在编辑文本";
                 case SelectionIssue.Blank: return "指针位于空白处或文件列表之外";
                 case SelectionIssue.CoveredItemPending: return "尚未确认旧预览窗下的文件项";
@@ -52,7 +56,7 @@ namespace TrackpadForceClick
                 case SelectionIssue.NotFileSystem: return "当前选项不是文件系统项目";
                 case SelectionIssue.PickerLocationUnresolved: return "无法确认选择器当前位置的文件路径";
                 case SelectionIssue.PickerSearchUnresolved: return "无法核实搜索结果路径，请在“详细信息”中显示“文件夹”列";
-                case SelectionIssue.PickerSearchBudgetExceeded: return "搜索范围较大，无法在本次深按内核实这条路径";
+                case SelectionIssue.PickerSearchBudgetExceeded: return "搜索范围较大，无法在本次预览内核实这条路径";
                 case SelectionIssue.NetworkUnavailable: return "网络位置当前不可用";
                 case SelectionIssue.NetworkTimeout: return "网络文件读取超时";
                 case SelectionIssue.NetworkUnreadable: return "无法读取网络文件";
@@ -82,12 +86,14 @@ namespace TrackpadForceClick
         internal System.Windows.Rect HoverBounds = System.Windows.Rect.Empty;
         internal bool Desktop;
         internal bool CommonPicker;
+        internal bool KeyboardSelection { get; set; }
         internal SearchSource Search;
         internal int SearchPid;
-        internal string SearchPath;
+        internal string SearchPath, SearchImage;
         internal System.Windows.Rect SearchBounds = System.Windows.Rect.Empty;
         internal System.Windows.Rect PickerRowBounds = System.Windows.Rect.Empty;
         internal string PickerPreparedLocation;
+        internal IntPtr HoverListRetainedWindow { get; set; }
         internal bool DesktopFromPointer, DesktopItemSelected;
         internal bool ExplorerFromPointer, ExplorerItemSelected, ExplorerSelectSent;
         internal bool UnchangedInlineRename;
@@ -135,6 +141,9 @@ namespace TrackpadForceClick
         internal readonly Func<PreviewTarget,bool> SameSource;
         private System.Threading.Timer delay;
         private volatile bool canceled, resolving;
+        private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
+        [ThreadStatic] private static CancellationToken current;
+        internal static CancellationToken ActiveToken { get { return current; } }
         private AutomationElement item;
         private PreviewTarget prefetchedTarget;
         private Thread prefetchedOn;
@@ -192,9 +201,8 @@ namespace TrackpadForceClick
             {
                 lock (gate)
                 {
-                    // A provider can outlive the selection deadline. Allow one
-                    // replacement STA while the original call is still blocked.
-                    bool replace = deep && retired == 0 && started != 0 &&
+                    // Keep a hard ceiling even if a provider never returns.
+                    bool replace = deep && retired < 2 && started != 0 &&
                         (Stopwatch.GetTimestamp() - started) * 1000 / Stopwatch.Frequency >= SelectionWakeRetry.TimeoutMs;
                     if (thread == null || replace)
                     {
@@ -246,6 +254,7 @@ namespace TrackpadForceClick
                                 (snapshot.CommonPicker ? snapshot.ShellView == start.ShellView : snapshot.Hit == start.Hit);
                     if (snapshot.Search != SearchSource.None && snapshot.SearchPath == null && start.Search == snapshot.Search &&
                         start.SearchPid == snapshot.SearchPid && snapshot.ShellView == start.ShellView &&
+                        string.Equals(start.SearchImage, snapshot.SearchImage, StringComparison.OrdinalIgnoreCase) &&
                         prefetchedOn == Thread.CurrentThread && prefetchedTarget != null)
                         snapshot.SearchPath = prefetchedTarget.SearchPath;
                     bool usePrefetched = same && prefetchedOn == Thread.CurrentThread && item != null;
@@ -255,7 +264,14 @@ namespace TrackpadForceClick
                         snapshot.HitImageBounds = prefetchedTarget.HitImageBounds;
                         snapshot.HitNameCellBounds = prefetchedTarget.HitNameCellBounds;
                     }
-                    path = readSelection(snapshot, usePrefetched ? item : null, out issue);
+                    var previous = current;
+                    current = lifetime.Token;
+                    try
+                    {
+                        current.ThrowIfCancellationRequested();
+                        path = readSelection(snapshot, usePrefetched ? item : null, out issue);
+                    }
+                    finally { current = previous; }
                     if (issue != SelectionIssue.None) item = null;
                 }
                 catch (ElementNotAvailableException) { item = null; issue = SelectionIssue.ProviderPending; }
@@ -279,6 +295,6 @@ namespace TrackpadForceClick
             if (timer != null) timer.Dispose();
         }
 
-        internal void Cancel() { canceled = true; StopDelay(); }
+        internal void Cancel() { canceled = true; StopDelay(); lifetime.Cancel(); }
     }
 }

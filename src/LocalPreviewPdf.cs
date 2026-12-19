@@ -33,7 +33,7 @@ namespace TrackpadForceClick
             var startup = new ProcessStartInfo(Assembly.GetEntryAssembly().Location) {
                 Arguments = String.Format(CultureInfo.InvariantCulture, "{0} {1} {2} {3} {4}",
                     WorkerArgument, pageIndex, bounds.Width, bounds.Height, Preview.QuoteItemPath(path)),
-                UseShellExecute = false,
+                UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory,
                 RedirectStandardOutput = true,
                 CreateNoWindow = true,
                 WindowStyle = ProcessWindowStyle.Hidden
@@ -45,7 +45,7 @@ namespace TrackpadForceClick
                 using (PreviewNetwork.WatchProcess(worker))
                 using (deadline.Token.Register(delegate { StopWorker(worker); }))
                 {
-                    if (!PreviewNetwork.IsReading) deadline.CancelAfter(RenderTimeoutMs);
+                    deadline.CancelAfter(PreviewNetwork.IsReading ? PreviewNetwork.TotalReadMs : RenderTimeoutMs);
                     try
                     {
                         using (var input = new BinaryReader(worker.StandardOutput.BaseStream))
